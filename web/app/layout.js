@@ -3,6 +3,7 @@ import './globals.css';
 import './shadcn.css';
 import Assistant from '../components/Assistant';
 import AccountNav from '../components/AccountNav';
+import Script from "next/script";
 export const metadata = {
   title: 'Garage Sale · AI agents that buy and sell on Marketplace',
   applicationName: 'Garage Sale',
@@ -12,6 +13,7 @@ export const viewport = { themeColor: '#000000', width: 'device-width', initialS
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className="dark"><body className="bg-background font-sans text-foreground antialiased">
+        <Script id="posthog-fleet" strategy="afterInteractive">{`(function(){if(window.__posthogFleet)return;window.__posthogFleet=1;var s=document.createElement('script');s.async=true;s.src='https://us-assets.i.posthog.com/static/array.js';s.onload=function(){if(!window.posthog||!window.posthog.init)return;window.posthog.init('phc_FCpCP9mIsb9IcxpX0Qqi6FmJ48sVvscAYIrZmtRHIq4',{api_host:'https://us.i.posthog.com',person_profiles:'identified_only',capture_pageview:'history_change',capture_pageleave:true,autocapture:false,disable_session_recording:true,disable_surveys:true,loaded:function(p){p.register({site:location.hostname})}});};document.head.appendChild(s);})();`}</Script>
       <nav className="nav"><div className="wrap navin gap-2">
         <a href="/" className="brand shrink-0 whitespace-nowrap !gap-2 text-[14px] font-semibold tracking-tight sm:text-[15px]"><span className="logo !h-7 !w-7 !rounded-lg text-sm" aria-hidden="true">G</span>Garage Sale</a>
         <div className="navlinks min-w-0 items-center !gap-0 whitespace-nowrap text-[12px] sm:text-[13px] sm:!gap-1 [&>a]:rounded-full [&>a]:px-[5px] sm:[&>a]:px-3 [&>a]:py-1.5 max-[379px]:[&>a[href='/about']]:!hidden [&>a]:transition-colors hover:[&>a]:bg-accent/60"><a href="/sell">Sell</a><a href="/buy">Buy</a><a href="/dashboard">Dashboard</a><NavMsgs /><a href="/about">About</a><AccountNav /></div>
