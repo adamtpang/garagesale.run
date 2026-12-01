@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import DealCard from '../../../components/DealCard';
 import Photo, { prox } from '../../../components/Photo';
+import { ownerFetch } from '../../../lib/ownerKey';
+import BuyItems from '../../../components/BuyItems';
 
 const STAGES = {
   sell: ['received', 'identifying', 'researching', 'writing', 'awaiting_approval', 'approved', 'posting', 'live'],
@@ -109,13 +111,33 @@ export default function JobPage({ params }) {
   const [err, setErr] = useState('');
   const [price, setPrice] = useState('');
   const [approving, setApproving] = useState(false);
+  const [needItems, setNeedItems] = useState(false);
+  // Back from Stripe: the card is charged, but the items arrive a moment later. '' is not back from paying,
+  // 'waiting' is watching for them, 'ready' is they are here, 'slow' is still not here after a minute.
+  // The Buy button stays hidden until they arrive, so nobody is invited to pay twice.
+  const [paid, setPaid] = useState('');
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('paid') !== '1') return undefined;
+    setPaid('waiting');
+    let stop = false; let tries = 0;
+    const look = async () => {
+      if (stop) return;
+      tries += 1;
+      try { const j = await fetch('/api/me', { cache: 'no-store' }).then((r) => r.json()); if (!stop && j.items && j.items.paid_left > 0) { setPaid('ready'); setNeedItems(false); setErr(''); return; } } catch (e) {}
+      if (stop) return;
+      if (tries >= 30) { setPaid('slow'); return; }
+      setTimeout(look, 2000);
+    };
+    look();
+    return () => { stop = true; };
+  }, []);
   const [tick, setTick] = useState(Date.now());
   const priceTouched = useRef(false);
   const [spot, setSpot] = useState(''); const [times, setTimes] = useState('');
   const [ans, setAns] = useState(''); const [sending, setSending] = useState('');
   const [drafts, setDrafts] = useState({});
   async function post(url, body) {
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const r = await ownerFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
     const j = await r.json(); if (r.ok) setJob(j); else setErr(j.error || 'Request failed'); return r.ok;
   }
   async function answer(e) { e.preventDefault(); if (!ans.trim()) return; setSending('answer'); if (await post(`/api/jobs/${id}/answer`, { answer: ans.trim() })) setAns(''); setSending(''); }
@@ -136,19 +158,17 @@ export default function JobPage({ params }) {
   }, [id]);
 
   const R = (job && job.results) || {};
-  // Prefill the price box from the latest job poll until the seller edits it.
   useEffect(() => {
     if (priceTouched.current) return;
-    const res = (job && job.results) || {};
-    const v = (res.listing && res.listing.price) ?? (res.price && res.price.recommended);
+    const v = (R.listing && R.listing.price) ?? (R.price && R.price.recommended);
     if (v !== undefined && v !== null) setPrice(String(v));
   }, [job]);
 
   async function approve() {
     setApproving(true);
     try {
-      const r = await fetch(`/api/jobs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(price !== '' ? { price: Number(price) } : {}), ...(spot || times ? { pickup: { spot: spot || 'A public spot near you, like a coffee shop', times } } : {}) }) });
-      const j = await r.json(); if (r.ok) setJob(j); else setErr(j.error || 'Approve failed');
+      const r = await ownerFetch(`/api/jobs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(price !== '' ? { price: Number(price) } : {}), ...(spot || times ? { pickup: { spot: spot || 'A public spot near you, like a coffee shop', times } } : {}) }) });
+      const j = await r.json(); if (r.ok) { setJob(j); setNeedItems(false); setErr(''); } else if (j.reason === 'no-items-left' && (paid === 'waiting' || paid === 'slow')) { setNeedItems(false); setErr(''); } else { setNeedItems(j.reason === 'no-items-left'); setErr(j.error || 'Approve failed'); }
     } finally { setApproving(false); }
   }
 
@@ -181,7 +201,9 @@ export default function JobPage({ params }) {
     <Eta job={job} />
     {!workerSeen && <div className="wait"><span className="spin" /><div>Grok Bot is picking this up...
       {age > 60 && <small>Still starting. This page updates on its own.</small>}</div></div>}
+    {paid && job.stage === 'awaiting_approval' && <p className="err" style={{ color: paid === 'slow' ? '#fbbf24' : '#34d399' }} data-field="paid" data-paid={paid}>{paid === 'ready' ? 'Payment received and your items are here. Press Approve & post.' : paid === 'waiting' ? 'Payment received. Adding your items, this takes a few seconds...' : "Payment received, but your items haven't arrived yet. Don't pay again. Refresh this page in a minute."}</p>}
     {err && <p className="err">{err}</p>}
+    {needItems && (paid === '' || paid === 'ready') && <p style={{ margin: '0 0 16px' }}><BuyItems job={id} /></p>}
 
     <div className="jgrid">
       <div className="col">
@@ -199,14 +221,13 @@ export default function JobPage({ params }) {
             <input className="field" value={times} onChange={(e) => setTimes(e.target.value)} placeholder="Available times, e.g. weekdays after 6" aria-label="Available times" />
           </div>
           <div className="arow">
-            <label className="pricelabel" htmlFor="post-price">Price $</label>
-            <input id="post-price" className="field pricef" inputMode="decimal" value={price} onChange={(e) => { priceTouched.current = true; setPrice(e.target.value.replace(/[^0-9.]/g, '')); }} aria-label="Price" placeholder="$" />
+            <input className="field pricef" inputMode="decimal" value={price} onChange={(e) => { priceTouched.current = true; setPrice(e.target.value.replace(/[^0-9.]/g, '')); }} aria-label="Price" placeholder="$" />
             <button className="pill blue big" onClick={approve} disabled={approving}>{approving ? 'Approving...' : 'Approve & post'}</button>
           </div>
         </div>}
         {listingUrl && <div className="panel livep o0">
           {job.stage === 'live' && <div className="confetti" aria-hidden="true">{Array.from({ length: 60 }, (_, i) => <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 12) * 0.06}s`, background: ['#1877f2', '#30d158', '#ffd60a', '#ff375f', '#ffffff', '#bf5af2'][i % 6], transform: `rotate(${i * 29}deg)` }} />)}</div>}
-          <h3 style={{ justifyContent: 'center', fontSize: 26 }}>🎉 It&apos;s live on Marketplace</h3>
+          <h3 style={{ justifyContent: 'center', fontSize: 26 }}>🎉 It's live on Marketplace</h3>
           <a className="pill blue big" href={listingUrl} target="_blank" rel="noopener">Open the real listing</a>
           <img src={`https://api.qrserver.com/v1/create-qr-code/?size=440x440&margin=0&data=${encodeURIComponent(listingUrl)}`} alt="QR code to the listing" />
           <p className="small muted" style={{ wordBreak: 'break-all' }}>{listingUrl}</p>
@@ -237,7 +258,7 @@ export default function JobPage({ params }) {
           {['name', 'brand', 'model', 'condition'].map((k) => idf[k] ? [<dt key={k + 't'}>{k[0].toUpperCase() + k.slice(1)}</dt>, <dd key={k}>{String(idf[k])}</dd>] : null)}
           {idf.details && <><dt>Details</dt><dd>{typeof idf.details === 'string' ? idf.details : Array.isArray(idf.details) ? idf.details.join(', ') : JSON.stringify(idf.details)}</dd></>}
         </dl></div>}
-        <details className="panel o9 logfold" open={!doneAll}><summary><span>Agent activity <span className="small">{logs.length} step{logs.length === 1 ? '' : 's'}</span></span></summary><Log logs={logs} active={!doneAll} /></details>
+        <div className="panel o9"><h3>Agent activity <span className="small">{logs.length}</span></h3><Log logs={logs} active={!doneAll} /></div>
       </div>
     </div>
   </main>;

@@ -1,4 +1,6 @@
 import { put, list, del } from '@vercel/blob';
+import crypto from 'crypto';
+import { wakeGarry } from './wake.js';
 
 // Each write is a new immutable version: jobs/<id>/v-<time>-<rand>.json.
 // Reads list the prefix (strongly consistent) and fetch the newest version,
@@ -8,12 +10,17 @@ export const validId = (id) => typeof id === 'string' && /^[a-z0-9]{6,40}$/i.tes
 export const now = () => new Date().toISOString();
 export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 
+// Where a job's dashboard summary lives. The site owner's jobs keep the old index. Each account has its own,
+// so one account's activity never pushes another's jobs out of its feed.
+const ACCT = /^[a-z0-9]{6,40}$/i;
+export const indexPrefix = (owner) => (owner && ACCT.test(owner) ? `account-index/${owner}/` : 'jobs-index/');
+export const indexPath = (job) => `${indexPrefix(job.owner)}${job.id}.json`;
 export function summarize(j) {
   const R = j.results || {};
   const L = R.listing || {}; const P = R.price || {}; const I = R.identification || {};
   const inq = Array.isArray(j.inquiries) ? j.inquiries : [];
   return {
-    id: j.id, kind: j.kind, stage: j.stage, test: !!j.test, created_at: j.created_at, updated_at: j.updated_at,
+    id: j.id, owner: j.owner || null, kind: j.kind, stage: j.stage, test: !!j.test, created_at: j.created_at, updated_at: j.updated_at,
     title: j.kind === 'buy' ? j.query : (L.title || I.name || ''), image_url: j.image_url || null,
     price: L.price ?? P.recommended ?? null, low: P.low ?? null, high: P.high ?? null, median: P.median ?? null,
     listing_url: j.listing_url || null, question: j.question ? j.question.message : null,
@@ -29,7 +36,7 @@ export async function saveJob(job) {
   await Promise.all([
     put(key, JSON.stringify(job), opts),
     // Lightweight index for the dashboard; never let it break a job write.
-    put(`jobs-index/${job.id}.json`, JSON.stringify(summarize(job)), opts).catch(() => null),
+    put(indexPath(job), JSON.stringify(summarize(job)), opts).catch(() => null),
   ]);
   return job;
 }
@@ -44,18 +51,20 @@ function isStale(j) {
 }
 // Cheap feed: one list() of the lightweight index, then fetch only the newest summaries.
 // No per-job version listing (that was the main source of Blob list calls).
-export async function recentJobs(limit = 15) {
+// owner: an account id, or null for the site owner's own jobs (everything from before accounts).
+export async function recentJobs(limit = 15, owner = null) {
   limit = Math.min(limit, 15);
   let blobs = [];
-  try { ({ blobs } = await list({ prefix: 'jobs-index/', limit: 1000 })); } catch (e) { return []; }
+  const pre = indexPrefix(owner);
+  try { ({ blobs } = await list({ prefix: pre, limit: 1000 })); } catch (e) { return []; }
   const top = blobs
-    .filter((b) => /^jobs-index\/[a-z0-9]+\.json$/i.test(b.pathname) && !HIDE.has(b.pathname.slice(11, -5)))
+    .filter((b) => b.pathname.startsWith(pre) && /^[a-z0-9]+\.json$/i.test(b.pathname.slice(pre.length)) && !HIDE.has(b.pathname.slice(pre.length, -5)))
     .sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))
     .slice(0, limit + 10);
   const sums = (await Promise.all(top.map(async (b) => {
     try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
   }))).filter(Boolean);
-  return sums.filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
+  return sums.filter((j) => (j.owner || null) === (owner || null)).filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
 }
 
 export async function getJob(id) {
@@ -115,18 +124,19 @@ const EV = /^[a-z_]{1,30}$/;
 export async function indexPending(job, event, payload) {
   if (!EV.test(event)) throw new Error('bad event');
   const nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  await put(`pending/${job.id}__${job.kind}__${event}__${nonce}.json`, JSON.stringify({ job_id: job.id, kind: job.kind, event, payload: payload ?? null, at: now() }), {
+  await put(`pending/${job.id}__${job.kind}__${event}__${nonce}.json`, JSON.stringify({ job_id: job.id, owner: job.owner || null, kind: job.kind, event, payload: payload ?? null, at: now() }), {
     access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60,
   });
+  return nonce;
 }
 export async function listPending() {
   const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
   const items = await Promise.all(blobs.map(async (b) => {
     const m = b.pathname.match(/^pending\/([a-z0-9]+)__([a-z]+)__([a-z_]+)(?:__([a-z0-9]+))?\.json$/i);
     if (!m) return null;
-    let payload = null;
-    try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) payload = (await r.json()).payload ?? null; } catch (e) {}
-    return { job_id: m[1], kind: m[2], event: m[3], key: m[4] || '', payload, at: b.uploadedAt };
+    let payload = null; let owner = null;
+    try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) { const body = await r.json(); payload = body.payload ?? null; owner = body.owner || null; } } catch (e) {}
+    return { job_id: m[1], owner, kind: m[2], event: m[3], key: m[4] || '', payload, at: b.uploadedAt };
   }));
   return items.filter(Boolean);
 }
@@ -139,17 +149,67 @@ export async function clearPending(id, event, key) {
   if (urls.length) await del(urls);
   return urls.length;
 }
+// Which queued items one claim covers. With a key: exactly that item. Without one (the site owner's older
+// relay): every item of that event for the job, as before.
+export const PENDING_NAME = /^(pending|claimed)\/([a-z0-9]+)__([a-z]+)__([a-z_]+)(?:__([a-z0-9]+))?\.json$/i;
+export function claimMatches(pathname, event, key) {
+  const m = PENDING_NAME.exec(pathname);
+  if (!m) return false;
+  if (key) return m[5] === key;
+  return !event || m[4] === event;
+}
+// How long a claimed item may go without a "done" before it shows up as stalled.
+export const STALL_MINUTES = 10;
+export const isStalled = (claimedAtIso, nowMs = Date.now()) => nowMs - new Date(claimedAtIso).getTime() > STALL_MINUTES * 60000;
+
+// An account's Garry claims an item: it leaves the queue and is kept as "claimed" until the bot reports it
+// done. If the bot dies in between, the item shows up under /api/stalled instead of vanishing.
+export async function claimPending(id, event, key) {
+  const { blobs } = await list({ prefix: `pending/${id}__`, limit: 100 });
+  const mine = blobs.filter((b) => claimMatches(b.pathname, event, key));
+  const taken = [];
+  const gone = [];
+  for (const b of mine) {
+    // The item is claimed only once its contents are in hand. If it can't be read (a network blip, or another
+    // run took it a moment ago), it is left alone: not copied, not deleted, and not reported as taken.
+    let body = null;
+    try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) body = await r.json(); } catch (e) {}
+    if (!body || !body.job_id) continue;
+    await put(b.pathname.replace(/^pending\//, 'claimed/'), JSON.stringify({ ...body, claimed_at: now() }), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+    const m = PENDING_NAME.exec(b.pathname);
+    taken.push({ event: m[4], key: m[5] || '' });
+    gone.push(b.url);
+  }
+  if (gone.length) await del(gone);
+  return taken;
+}
+export async function finishClaim(id, event, key) {
+  const { blobs } = await list({ prefix: `claimed/${id}__`, limit: 100 });
+  const urls = blobs.filter((b) => claimMatches(b.pathname, event, key)).map((b) => b.url);
+  if (urls.length) await del(urls);
+  return urls.length;
+}
+export async function listStalled(owner, nowMs = Date.now()) {
+  const { blobs } = await list({ prefix: 'claimed/', limit: 1000 });
+  const items = await Promise.all(blobs.map(async (b) => {
+    const m = PENDING_NAME.exec(b.pathname);
+    if (!m) return null;
+    let body = null;
+    try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) body = await r.json(); } catch (e) {}
+    if (!body || (body.owner || null) !== (owner || null) || !isStalled(body.claimed_at, nowMs)) return null;
+    return { job_id: m[2], kind: m[3], event: m[4], key: m[5] || '', payload: body.payload ?? null, claimed_at: body.claimed_at };
+  }));
+  return items.filter(Boolean).sort((a, b) => (a.claimed_at < b.claimed_at ? -1 : 1));
+}
 export async function queue(job, event, payload) {
   if (job.test) { addLog(job, `Test job: "${event}" not queued for the worker`); await saveJob(job); return job; }
   markPending(job, event, payload);
   await saveJob(job);
-  await indexPending(job, event, payload);
+  const key = await indexPending(job, event, payload);
+  // An account's Garry is woken right away. If that fails, the work is still waiting in /api/pending.
+  await wakeGarry(job, event, payload, key);
   return job;
 }
-// ?dry_run=1 on a write route checks and scores the body and says what would be saved, but saves nothing
-// and makes no drive lookups. For testing a post without changing the live site.
-export const isDryRun = (req) => { try { return ['1', 'true'].includes(new URL(req.url).searchParams.get('dry_run')); } catch { return false; } };
-export const DRY_RUN_NOTE = 'Dry run: nothing was saved and no drive times were looked up. Send the same body without ?dry_run=1 to save it.';
 export const isTest = (req, form) => req.headers.get('x-gst-test') === '1' || (form && String(form.get('test') || '') === '1');
 
 export async function saveVersioned(prefixKey, obj) {
@@ -164,8 +224,18 @@ export async function readLatest(prefixKey) {
   if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} }
   return r.ok ? r.json() : null;
 }
-// The check lives in workerKey.js: it trims stray whitespace, allows a second key during rotation, and compares in constant time.
-export { workerOk, workerCheck } from './workerKey.js';
+// Approving a listing or sending a buyer reply acts on the owner's Facebook account, so it needs the owner key.
+// GS_OWNER_KEY, or GS_LEDGER_KEY when that is the only one set. With no key on the server, nothing can be approved.
+// Returns null when the caller may go on, or the response to send back.
+export function ownerGate(req) {
+  const want = process.env.GS_OWNER_KEY || process.env.GS_LEDGER_KEY || '';
+  if (!want) return json({ error: 'Approving is off: no owner key is set on the server.', reason: 'server-has-no-owner-key' }, 503);
+  const got = req.headers.get('x-owner-key') || '';
+  const a = Buffer.from(got); const b = Buffer.from(want);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return json({ error: 'Owner key needed to approve.', reason: got ? 'owner-key-does-not-match' : 'no-owner-key-sent' }, 401);
+  return null;
+}
+export const workerOk = (req) => !!process.env.GST_WORKER_KEY && req.headers.get('x-worker-key') === process.env.GST_WORKER_KEY;
 
 export const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
