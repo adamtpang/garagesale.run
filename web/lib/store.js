@@ -29,6 +29,23 @@ export function summarize(j) {
   };
 }
 
+// list() is a paid Blob "advanced operation", and pages poll job state every few seconds. Read-only views share
+// one listing per prefix through Next's Data Cache. Every write in this file clears the cache for its prefix, so a
+// poll sees a new version on its next read. The time limit is only a backstop. Code that reads a job in order to
+// change it uses the uncached getJob, so a write is never based on a cached listing.
+// next/cache is loaded lazily so plain Node (the lib tests) can still import this file.
+const tagOf = (pre) => `blob-list:${pre}`;
+const nextCache = () => import('next/cache').catch(() => null);
+async function forget(...prefixes) {
+  const nc = await nextCache();
+  for (const pre of prefixes) { try { nc.revalidateTag(tagOf(pre)); } catch (e) {} }
+}
+async function sharedList(pre, seconds) {
+  const run = async () => (await list({ prefix: pre, limit: 1000 })).blobs.map((b) => ({ url: b.url, pathname: b.pathname, uploadedAt: b.uploadedAt }));
+  const nc = await nextCache();
+  return nc ? nc.unstable_cache(run, ['blob-list', pre], { revalidate: seconds, tags: [tagOf(pre)] })() : run();
+}
+
 export async function saveJob(job) {
   job.updated_at = now();
   const key = `${prefix(job.id)}v-${String(Date.now()).padStart(15, '0')}-${Math.random().toString(36).slice(2, 8)}.json`;
@@ -38,6 +55,7 @@ export async function saveJob(job) {
     // Lightweight index for the dashboard; never let it break a job write.
     put(indexPath(job), JSON.stringify(summarize(job)), opts).catch(() => null),
   ]);
+  await forget(prefix(job.id), indexPrefix(job.owner));
   return job;
 }
 
@@ -56,7 +74,7 @@ export async function recentJobs(limit = 15, owner = null) {
   limit = Math.min(limit, 15);
   let blobs = [];
   const pre = indexPrefix(owner);
-  try { ({ blobs } = await list({ prefix: pre, limit: 1000 })); } catch (e) { return []; }
+  try { blobs = await sharedList(pre, 30); } catch (e) { return []; }
   const top = blobs
     .filter((b) => b.pathname.startsWith(pre) && /^[a-z0-9]+\.json$/i.test(b.pathname.slice(pre.length)) && !HIDE.has(b.pathname.slice(pre.length, -5)))
     .sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))
@@ -78,8 +96,20 @@ export async function getJob(id) {
   const job = await r.json();
   if (blobs.length > 40) {
     try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {}
+    await forget(prefix(id));
   }
   return job;
+}
+
+// The same newest version, for pages that only show a job. Versions are immutable, so a cached listing can only
+// be behind by versions written since, and saveJob clears it on every write.
+export async function getJobCached(id) {
+  if (!validId(id)) return null;
+  const blobs = (await sharedList(prefix(id), 30)).slice();
+  if (!blobs.length) return null;
+  blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
+  const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
+  return r.ok ? r.json() : null;
 }
 
 export async function uploadImage(id, file) {
@@ -215,13 +245,14 @@ export const isTest = (req, form) => req.headers.get('x-gst-test') === '1' || (f
 export async function saveVersioned(prefixKey, obj) {
   const key = `${prefixKey}v-${String(Date.now()).padStart(15, '0')}-${Math.random().toString(36).slice(2, 8)}.json`;
   await put(key, JSON.stringify(obj), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+  await forget(prefixKey);
 }
 export async function readLatest(prefixKey) {
-  const { blobs } = await list({ prefix: prefixKey, limit: 1000 });
+  const blobs = (await sharedList(prefixKey, 60)).slice();
   if (!blobs.length) return null;
   blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
   const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
-  if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} }
+  if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} await forget(prefixKey); }
   return r.ok ? r.json() : null;
 }
 // Approving a listing or sending a buyer reply acts on the owner's Facebook account, so it needs the owner key.

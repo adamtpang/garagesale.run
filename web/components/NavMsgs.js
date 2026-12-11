@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { pollVisible } from '../lib/poll';
 import { Badge } from '@/components/ui/badge';
 export default function NavMsgs() {
   const [unread, setUnread] = useState(0); const [toast, setToast] = useState(''); const last = useRef(null);
@@ -22,8 +23,8 @@ export default function NavMsgs() {
         if (onMsgs()) { try { localStorage.setItem('gs_seen_msgs', String(total)); } catch (e) {} setUnread(0); } else setUnread(Math.max(0, total - seen));
       } catch (e) {}
     };
-    load(); const t = setInterval(load, onMsgs() ? 15000 : 30000);
-    return () => { alive = false; clearInterval(t); };
+    load(); const end = pollVisible(load, onMsgs() ? 15000 : 30000);
+    return () => { alive = false; end(); };
   }, []);
   return <><a href="/conversations" className="msglink relative inline-flex items-center sm:gap-1.5">Messages{unread > 0 && <Badge variant="destructive" className="absolute -right-1 -top-1.5 h-4 min-w-4 justify-center px-1 text-[10px] leading-none not-italic sm:static sm:h-5 sm:min-w-5 sm:px-1.5 sm:text-xs">{unread}</Badge>}</a>
     {toast && <a href="/conversations" className="fixed left-1/2 top-20 z-[60] -translate-x-1/2 rounded-full border border-border bg-card/95 px-5 py-3 text-sm font-medium text-foreground shadow-2xl backdrop-blur animate-in fade-in slide-in-from-top-2">{toast}</a>}</>;
