@@ -36,7 +36,12 @@ if (!restore.length) show('Stays', first.j.kept);
 const todo = first.j.archive || first.j.restore || [];
 show(restore.length ? 'Will be restored' : 'Will be archived', todo);
 // Nothing left to hide, but an earlier run may have stopped before it cleared the bot's queue. This finishes it.
-if (!todo.length) { if (!restore.length) await call(true); process.exit(0); }
+if (!todo.length) {
+  const last = restore.length ? { status: 200, j: {} } : await call(true);
+  if (last.status === 200) process.exit(0);
+  console.error(last.j.error || `The site answered ${last.status}.`);
+  process.exit(1);
+}
 if ((await ask('\nType yes to go ahead: ')) !== 'yes') { console.log('Stopped. Nothing changed.'); process.exit(0); }
 for (;;) {
   const { status, j } = await call(true);
