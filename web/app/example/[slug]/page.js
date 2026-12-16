@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Gamepad2, Smartphone } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -16,15 +16,13 @@ export function generateMetadata({ params }) {
 export default function Example({ params }) {
   const e = getExample(params.slug);
   if (!e) notFound();
-  const Icon = e.icon === 'console' ? Gamepad2 : Smartphone;
   return <main className="wrap py-10 md:py-16">
     <div className="mx-auto max-w-4xl">
       <a href="/" className="inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</a>
       <p className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-sm" data-field="example-note"><b>Example listing.</b> This shows what Garry writes from your photo. The item is not for sale and the price is a sample.</p>
       <Card className="mt-4 grid grid-cols-1 overflow-hidden border-border/60 md:grid-cols-2" data-field="example">
-        <div className={`relative grid grid-cols-1 place-items-center bg-secondary ${e.photo ? '' : 'aspect-square'}`}>
-          {e.photo ? <img src={e.photo} alt={e.alt} className="h-auto w-full max-w-full" />
-            : <div className="text-center text-muted-foreground"><Icon className="mx-auto h-20 w-20" strokeWidth={1.25} aria-hidden="true" /><p className="mt-4 text-sm">Your photo goes here</p></div>}
+        <div className="relative grid grid-cols-1 place-items-center bg-secondary">
+          <img src={e.photo} alt={e.alt} className="h-auto w-full max-w-full" />
           <Badge className="absolute left-4 top-4 bg-black/75 text-white">EXAMPLE</Badge>
         </div>
         <div className="p-6 md:p-8">
@@ -36,6 +34,7 @@ export default function Example({ params }) {
           <Button asChild size="lg" variant="brand" className="mt-8 w-full"><a href="/sell">Sell something of yours</a></Button>
         </div>
       </Card>
+      <p className="mt-3 text-xs text-muted-foreground" data-field="credit">Photo: <a className="underline underline-offset-2" href={e.credit.page} target="_blank" rel="noreferrer">{e.credit.name}</a>, {e.credit.license}{e.credit.cropped ? ', cropped' : ''}</p>
       <nav aria-label="More examples" className="mt-8 flex flex-wrap items-center gap-2"><span className="mr-1 text-sm text-muted-foreground">More examples</span>
         {EXAMPLES.filter((x) => x.slug !== e.slug).map((x) => <a key={x.slug} href={`/example/${x.slug}`} className="inline-flex min-h-11 items-center rounded-full border border-border/70 px-4 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">{x.chip}</a>)}</nav>
     </div>
