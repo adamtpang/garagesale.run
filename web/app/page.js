@@ -12,6 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 import { GARRY_INSTALL_URL } from '../lib/garry';
+import { EXAMPLES as SAMPLES } from '../lib/examples';
 
 const TILES = [
   ['chair', 'Ergonomic office chair', 140, 260], ['airpods', 'AirPods Pro', 95, 160], ['lamp', 'Desk lamp', 15, 30], ['guitar', 'Acoustic guitar', 120, 210],
@@ -198,7 +199,7 @@ export default function Home({ mode: initMode }) {
                   <Button asChild size="lg" variant="brand" className={cn('w-full', busy && 'pointer-events-none opacity-50')}><label><input className="sr-only" type="file" accept="image/*" capture="environment" onChange={pick} disabled={!!busy} />{busy === 'sell' ? (prog || 'Uploading...') : 'Take photo'}</label></Button>
                   <Button asChild size="lg" variant="secondary" className={cn('w-full', busy && 'pointer-events-none opacity-50')}><label><input className="sr-only" type="file" accept="image/*" multiple onChange={pick} disabled={!!busy} />Attach photos</label></Button>
                 </div>
-                <div className="flex flex-wrap gap-2">{['Headphones', 'Game console', 'Office chair', 'Old iPhone'].map((t) => <Badge key={t} variant="outline" className="border-border/70 px-3 py-1 font-normal text-muted-foreground">{t}</Badge>)}</div>
+                <div className="flex flex-wrap items-center gap-2" data-field="samples"><span className="w-full text-sm text-muted-foreground">See an example listing</span>{SAMPLES.map((s) => <a key={s.slug} href={`/example/${s.slug}`} className="inline-flex min-h-11 items-center rounded-full border border-border/70 px-4 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:min-h-9">{s.chip}</a>)}</div>
               </div> : <form onSubmit={buy} className="mt-5 grid gap-4">
                 <Input className="h-14 rounded-2xl px-5 text-lg" placeholder="What do you want? e.g. Herman Miller chair" value={q} onChange={(e) => setQ(e.target.value)} aria-label="What are you looking for?" />
                 <div className="flex gap-3">
@@ -242,7 +243,7 @@ export default function Home({ mode: initMode }) {
           <div className="grid gap-3 text-sm text-muted-foreground [&_a]:text-foreground [&_a]:underline-offset-4 hover:[&_a]:underline [&_b]:font-medium [&_b]:text-foreground">
             <p><b>Built in 2.5 hours with Grok Bot.</b></p>
             <p><b>Built at</b> <a href="https://luma.com/x0qss5av?tk=Mdaf1N" target="_blank" rel="noreferrer">Grok Bot Hackathon</a>, Austin, TX, Oct 19, 2026</p>
-            <p><b>Team</b> <a href="https://adampang.com" target="_blank" rel="noreferrer">Adam Pang</a> (<a href="https://github.com/adamtpang" target="_blank" rel="noreferrer">GitHub</a>), Pranav, Isaac</p>
+            <p><b>Built by</b> <a href="https://adampang.com" target="_blank" rel="noreferrer">Adam Pang</a> (<a href="https://github.com/adamtpang" target="_blank" rel="noreferrer">GitHub</a>)</p>
             <p><b>Code</b> <a href="https://github.com/adamtpang/grokbothackathon" target="_blank" rel="noreferrer">github.com/adamtpang/grokbothackathon</a></p>
           </div>
         </div>
