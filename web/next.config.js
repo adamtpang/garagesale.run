@@ -1,1 +1,8 @@
-module.exports = { reactStrictMode: true };
+module.exports = {
+  reactStrictMode: true,
+  // Pages answer Markdown or HTML depending on Accept (see middleware.js), so caches must keep the two apart.
+  // The other names are the ones Next.js itself varies on.
+  async headers() {
+    return [{ source: '/((?!api/|_next/).*)', headers: [{ key: 'Vary', value: 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Accept' }] }];
+  },
+};
