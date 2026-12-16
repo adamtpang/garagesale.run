@@ -1,5 +1,7 @@
 import { botPrincipal, canWork } from '../../../../../lib/accounts';
 import { getJob, saveJob, addLog, json } from '../../../../../lib/store';
+import { skipsApproval, undoesApproval } from '../../../../../lib/newJob';
+import { approveLink, originOf } from '../../../../../lib/tokens';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req, { params }) {
@@ -10,6 +12,9 @@ export async function POST(req, { params }) {
   const job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   if (!canWork(job, who)) return json({ error: 'This job belongs to another account.' }, 403);
+  const moving = body.type === 'log' || body.type === 'stage' ? String(body.stage || '') : '';
+  if (moving && skipsApproval(job, moving)) return json({ error: `This item can't move to ${moving} before your person approves it.`, reason: 'needs-approval', ...(job.stage === 'awaiting_approval' ? approveLink(job, originOf(req)) : {}) }, 409);
+  if (moving && undoesApproval(job, moving)) return json({ error: 'This item is already approved.', reason: 'already-approved', hint: 'Go on with the approved event. To change the item, ask your person.' }, 409);
   if (body.type === 'log') {
     if (body.stage) job.stage = String(body.stage);
     addLog(job, body.message ?? '', body.stage || job.stage, 'worker');
@@ -48,5 +53,7 @@ export async function POST(req, { params }) {
     return json({ error: 'unknown type' }, 400);
   }
   await saveJob(job);
+  // The draft is ready: hand back the link to send the person. It is made here, never stored with the item.
+  if (moving === 'awaiting_approval' && job.kind === 'sell') return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person. Do not post until you get the approved event.' });
   return json(job);
 }

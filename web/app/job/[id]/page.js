@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { pollVisible } from '../../../lib/poll';
 import DealCard from '../../../components/DealCard';
 import Photo, { prox } from '../../../components/Photo';
 import { ownerFetch } from '../../../lib/ownerKey';
@@ -153,8 +154,8 @@ export default function JobPage({ params }) {
       } catch (e) { if (!stop) setErr('Reconnecting...'); }
     };
     load();
-    const a = setInterval(load, 5000), b = setInterval(() => setTick(Date.now()), 5000);
-    return () => { stop = true; clearInterval(a); clearInterval(b); };
+    const end = pollVisible(load, 5000), b = setInterval(() => setTick(Date.now()), 5000);
+    return () => { stop = true; end(); clearInterval(b); };
   }, [id]);
 
   const R = (job && job.results) || {};

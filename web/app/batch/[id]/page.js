@@ -1,12 +1,13 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { pollVisible } from '../../../lib/poll';
 const LABEL = { received: 'Received', identifying: 'Identifying', researching: 'Researching', writing: 'Writing', awaiting_approval: 'Needs your approval', approved: 'Approved', posting: 'Posting', live: 'Live', unknown: 'Unknown' };
 export default function Batch({ params }) {
   const [b, setB] = useState(null); const [err, setErr] = useState('');
   useEffect(() => {
     let stop = false;
     const load = async () => { try { const r = await fetch(`/api/batches/${params.id}`, { cache: 'no-store' }); const j = await r.json(); if (!stop) { if (r.ok) setB(j); else setErr(j.error || 'Not found'); } } catch (e) {} };
-    load(); const t = setInterval(load, 3000); return () => { stop = true; clearInterval(t); };
+    load(); const end = pollVisible(load, 5000); return () => { stop = true; end(); };
   }, [params.id]);
   if (!b) return <main className="wrap"><div className="jobhead"><h1>{err || 'Loading batch...'}</h1></div></main>;
   const live = b.jobs.filter((j) => j.stage === 'live').length;

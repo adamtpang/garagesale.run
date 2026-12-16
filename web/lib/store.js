@@ -1,6 +1,7 @@
 import { put, list, del } from '@vercel/blob';
 import crypto from 'crypto';
 import { wakeGarry } from './wake.js';
+import { describeError } from './errors.js';
 
 // Each write is a new immutable version: jobs/<id>/v-<time>-<rand>.json.
 // Reads list the prefix (strongly consistent) and fetch the newest version,
@@ -14,7 +15,9 @@ export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 // so one account's activity never pushes another's jobs out of its feed.
 const ACCT = /^[a-z0-9]{6,40}$/i;
 export const indexPrefix = (owner) => (owner && ACCT.test(owner) ? `account-index/${owner}/` : 'jobs-index/');
-export const indexPath = (job) => `${indexPrefix(job.owner)}${job.id}.json`;
+// An archived job's summary is kept apart from the live ones, so archived items never fill up a feed.
+export const ARCHIVE_INDEX = 'archive-index/';
+export const indexPath = (job) => `${job.archived_at ? ARCHIVE_INDEX : indexPrefix(job.owner)}${job.id}.json`;
 export function summarize(j) {
   const R = j.results || {};
   const L = R.listing || {}; const P = R.price || {}; const I = R.identification || {};
@@ -25,8 +28,25 @@ export function summarize(j) {
     price: L.price ?? P.recommended ?? null, low: P.low ?? null, high: P.high ?? null, median: P.median ?? null,
     listing_url: j.listing_url || null, question: j.question ? j.question.message : null,
     inquiries: inq.length, inquiries_drafted: inq.filter((q) => q.status === 'drafted').length,
-    max_price: j.max_price ?? null, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
+    max_price: j.max_price ?? null, archived_at: j.archived_at || undefined, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
   };
+}
+
+// list() is a paid Blob "advanced operation", and pages poll job state every few seconds. Read-only views share
+// one listing per prefix through Next's Data Cache. Every write in this file clears the cache for its prefix, so a
+// poll sees a new version on its next read. The time limit is only a backstop. Code that reads a job in order to
+// change it uses the uncached getJob, so a write is never based on a cached listing.
+// next/cache is loaded lazily so plain Node (the lib tests) can still import this file.
+const tagOf = (pre) => `blob-list:${pre}`;
+const nextCache = () => import('next/cache').catch(() => null);
+async function forget(...prefixes) {
+  const nc = await nextCache();
+  for (const pre of prefixes) { try { nc.revalidateTag(tagOf(pre)); } catch (e) {} }
+}
+async function sharedList(pre, seconds) {
+  const run = async () => (await list({ prefix: pre, limit: 1000 })).blobs.map((b) => ({ url: b.url, pathname: b.pathname, uploadedAt: b.uploadedAt }));
+  const nc = await nextCache();
+  return nc ? nc.unstable_cache(run, ['blob-list', pre], { revalidate: seconds, tags: [tagOf(pre)] })() : run();
 }
 
 export async function saveJob(job) {
@@ -38,6 +58,7 @@ export async function saveJob(job) {
     // Lightweight index for the dashboard; never let it break a job write.
     put(indexPath(job), JSON.stringify(summarize(job)), opts).catch(() => null),
   ]);
+  await forget(prefix(job.id), indexPrefix(job.owner));
   return job;
 }
 
@@ -56,7 +77,7 @@ export async function recentJobs(limit = 15, owner = null) {
   limit = Math.min(limit, 15);
   let blobs = [];
   const pre = indexPrefix(owner);
-  try { ({ blobs } = await list({ prefix: pre, limit: 1000 })); } catch (e) { return []; }
+  try { blobs = await sharedList(pre, 30); } catch (e) { return []; }
   const top = blobs
     .filter((b) => b.pathname.startsWith(pre) && /^[a-z0-9]+\.json$/i.test(b.pathname.slice(pre.length)) && !HIDE.has(b.pathname.slice(pre.length, -5)))
     .sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))
@@ -64,10 +85,11 @@ export async function recentJobs(limit = 15, owner = null) {
   const sums = (await Promise.all(top.map(async (b) => {
     try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
   }))).filter(Boolean);
-  return sums.filter((j) => (j.owner || null) === (owner || null)).filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
+  return sums.filter((j) => !j.archived_at && (j.owner || null) === (owner || null)).filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
 }
 
-export async function getJob(id) {
+// An archived job reads as missing everywhere. Only the archive tool asks for it with { archived: true }.
+export async function getJob(id, { archived = false } = {}) {
   if (!validId(id)) return null;
   const { blobs } = await list({ prefix: prefix(id), limit: 1000 });
   if (!blobs.length) return null;
@@ -78,8 +100,78 @@ export async function getJob(id) {
   const job = await r.json();
   if (blobs.length > 40) {
     try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {}
+    await forget(prefix(id));
   }
-  return job;
+  return job.archived_at && !archived ? null : job;
+}
+
+// The same newest version, for pages that only show a job. Versions are immutable, so a cached listing can only
+// be behind by versions written since, and saveJob clears it on every write.
+export async function getJobCached(id) {
+  if (!validId(id)) return null;
+  const blobs = (await sharedList(prefix(id), 30)).slice();
+  if (!blobs.length) return null;
+  blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
+  const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
+  const job = r.ok ? await r.json() : null;
+  return job && job.archived_at ? null : job;
+}
+
+// Whether an account has any item yet.
+export async function hasJobs(owner) {
+  const { blobs } = await list({ prefix: indexPrefix(owner), limit: 1 });
+  return blobs.length > 0;
+}
+
+// ---- archive: the site owner's own items only ----
+
+// Every summary in the owner's live feed (or in the archive), however many there are.
+export async function ownerSummaries({ archived = false } = {}) {
+  const pre = archived ? ARCHIVE_INDEX : indexPrefix(null);
+  const blobs = [];
+  let cursor;
+  do {
+    const page = await list({ prefix: pre, limit: 1000, cursor });
+    blobs.push(...page.blobs);
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  const read = async (b) => {
+    const r = await fetch(`${b.url}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`could not read ${b.pathname}`);
+    return { ...(await r.json()), index_url: b.url };
+  };
+  const out = [];
+  for (let i = 0; i < blobs.length; i += 20) out.push(...await Promise.all(blobs.slice(i, i + 20).map(read)));
+  return out.filter((j) => !j.owner);
+}
+// Archives one item, or brings it back. The job and its photos stay: only its old summary is taken away.
+export async function setArchived(summary, on) {
+  const job = await getJob(summary.id, { archived: true });
+  if (!job || job.owner) return false;
+  if (on) job.archived_at = now(); else delete job.archived_at;
+  addLog(job, on ? 'Archived by the site owner' : 'Restored by the site owner');
+  // The new summary must be written before the old one goes, or the item would be lost from both lists.
+  await put(indexPath(job), JSON.stringify(summarize(job)), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+  await saveJob(job);
+  await del(summary.index_url);
+  await forget(indexPrefix(null));
+  return true;
+}
+// Takes every archived item out of the bot's queue, so no one works on them. It looks at the whole archive, not
+// just the latest batch, so a run that stopped halfway is put right by the next one.
+export async function dropArchivedPending() {
+  const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
+  if (!blobs.length) return 0;
+  const gone = new Set();
+  let cursor;
+  do {
+    const page = await list({ prefix: ARCHIVE_INDEX, limit: 1000, cursor });
+    page.blobs.forEach((b) => gone.add(b.pathname.slice(ARCHIVE_INDEX.length, -5)));
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  const urls = blobs.filter((b) => { const m = PENDING_NAME.exec(b.pathname); return m && gone.has(m[2]); }).map((b) => b.url);
+  if (urls.length) await del(urls);
+  return urls.length;
 }
 
 export async function uploadImage(id, file) {
@@ -121,13 +213,18 @@ export function markPending(job, event, payload) {
   addLog(job, 'Queued for the Grok Bot worker');
 }
 const EV = /^[a-z_]{1,30}$/;
-export async function indexPending(job, event, payload) {
+// nonce: normally new each time. A retried create passes its own, so it can't queue the work twice.
+export async function indexPending(job, event, payload, nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)) {
   if (!EV.test(event)) throw new Error('bad event');
-  const nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   await put(`pending/${job.id}__${job.kind}__${event}__${nonce}.json`, JSON.stringify({ job_id: job.id, owner: job.owner || null, kind: job.kind, event, payload: payload ?? null, at: now() }), {
     access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60,
   });
   return nonce;
+}
+// Whether an item has any work waiting or being done.
+export async function hasWork(id) {
+  const [a, b] = await Promise.all(['pending', 'claimed'].map((p) => list({ prefix: `${p}/${id}__`, limit: 1 })));
+  return a.blobs.length + b.blobs.length > 0;
 }
 export async function listPending() {
   const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
@@ -215,13 +312,14 @@ export const isTest = (req, form) => req.headers.get('x-gst-test') === '1' || (f
 export async function saveVersioned(prefixKey, obj) {
   const key = `${prefixKey}v-${String(Date.now()).padStart(15, '0')}-${Math.random().toString(36).slice(2, 8)}.json`;
   await put(key, JSON.stringify(obj), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+  await forget(prefixKey);
 }
 export async function readLatest(prefixKey) {
-  const { blobs } = await list({ prefix: prefixKey, limit: 1000 });
+  const blobs = (await sharedList(prefixKey, 60)).slice();
   if (!blobs.length) return null;
   blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
   const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
-  if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} }
+  if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} await forget(prefixKey); }
   return r.ok ? r.json() : null;
 }
 // Approving a listing or sending a buyer reply acts on the owner's Facebook account, so it needs the owner key.
@@ -238,4 +336,4 @@ export function ownerGate(req) {
 export const workerOk = (req) => !!process.env.GST_WORKER_KEY && req.headers.get('x-worker-key') === process.env.GST_WORKER_KEY;
 
 export const json = (data, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
+  new Response(JSON.stringify(describeError(data, status)), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });

@@ -13,7 +13,7 @@ export const COOKIE = 'gs_session';
 export const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const rand = (bytes) => crypto.randomBytes(bytes).toString('hex');
 const now = () => new Date().toISOString();
-const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
+export const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
 
 // ---- pure rules, tested in accounts.test.mjs ----
 
@@ -87,27 +87,16 @@ export const holdsSeat = (accounts, myId, seats) => seatState(accounts, myId, se
 const CANT_CHECK = { error: 'Could not check the beta seats just now. Try again in a minute.', status: 503, reason: 'seats-unknown' };
 const FULL = { error: 'The Garage Sale beta is full right now. Ask Adam for an invite code, then register again with it.', status: 403, reason: 'beta-full' };
 
-export async function registerGarry({ invite, name }) {
-  const person = cleanName(name);
-  if (!person) return { error: 'name is required: the first name of the person this Garry works for.', status: 400 };
-  const code = String(invite || '').trim();
-  let inv = null;
-  if (code) {
-    // With an invite: the code must be good, and it is used up.
-    const inviteKey = `invites/${sha(code)}.json`;
-    inv = await kvGet(inviteKey);
-    if (!inv) return { error: 'That invite code is not valid, or it was already used.', status: 403, reason: 'bad-invite' };
-    await kvDel(inviteKey);
-  } else {
-    // Without one: open sign-up, while there are beta seats left. If the seats can't be counted, refuse.
+// Makes an account. capped: it must fit in the open beta seats. If the seats can't be counted, it refuses.
+export async function createAccount({ id = rand(6), name, note = '', joined, capped }) {
+  if (capped) {
     const before = await kvList('accounts/');
     if (!before) return CANT_CHECK;
     if (!seatOpen(before.length, betaSeats())) return FULL;
   }
-  const account = { id: rand(6), name: person, created_at: now(), invite_note: inv ? (inv.note || '') : '', joined: inv ? 'invite' : 'open' };
-  const key = `garry_${rand(24)}`;
+  const account = { id, name, created_at: now(), invite_note: note, joined };
   await kvPut(`accounts/${account.id}.json`, account);
-  if (!inv) {
+  if (capped) {
     // Look again now that the account exists. If a burst of sign-ups went past the cap, the late ones are undone.
     const state = seatState(await kvList('accounts/'), account.id, betaSeats());
     if (state !== 'held') {
@@ -115,9 +104,31 @@ export async function registerGarry({ invite, name }) {
       return state === 'over' ? FULL : CANT_CHECK;
     }
   }
-  await kvPut(`account-keys/${sha(key)}.json`, { account_id: account.id, created_at: now() });
-  return { account, key };
+  return { account };
 }
+
+export async function registerGarry({ invite, name }) {
+  const person = cleanName(name);
+  if (!person) return { error: 'name is required: the first name of the person this Garry works for.', status: 400 };
+  const code = String(invite || '').trim();
+  let inv = null;
+  if (code) {
+    // With an invite: the code must be good, and it is used up. Without one: open sign-up, while seats are left.
+    const inviteKey = `invites/${sha(code)}.json`;
+    inv = await kvGet(inviteKey);
+    if (!inv) return { error: 'That invite code is not valid, or it was already used.', status: 403, reason: 'bad-invite' };
+    await kvDel(inviteKey);
+  }
+  const made = await createAccount({ name: person, note: inv ? (inv.note || '') : '', joined: inv ? 'invite' : 'open', capped: !inv });
+  if (made.error) return made;
+  const key = `garry_${rand(24)}`;
+  await kvPut(`account-keys/${sha(key)}.json`, { account_id: made.account.id, created_at: now() });
+  return { account: made.account, key };
+}
+
+// Whether the person has ever signed in. Accounts themselves are written once, so this is its own record.
+export const markSignedIn = (id) => kvPut(`account-signins/${id}.json`, { at: now() });
+export const hasSignedIn = async (id) => !!(await kvGet(`account-signins/${id}.json`));
 
 export async function getAccount(id) {
   return /^[a-z0-9]{6,40}$/i.test(String(id || '')) ? kvGet(`accounts/${id}.json`) : null;
@@ -174,5 +185,14 @@ const cookieAttrs = () => `Path=/; HttpOnly; SameSite=Lax${process.env.NODE_ENV 
 export function sessionCookie(accountId) {
   const exp = Date.now() + SESSION_DAYS * 86400000;
   return `${COOKIE}=${encodeURIComponent(signSession(accountId, exp, sessionSecret()))}; ${cookieAttrs()}; Max-Age=${SESSION_DAYS * 86400}`;
+}
+// The site owner: by the owner key, or by being signed in to an account named in GS_ADMIN_ACCOUNTS (ids, with
+// commas). Takes ownerGate from the caller. Returns null to go on, or the response to send back.
+export async function adminGate(req, ownerGate) {
+  const stop = ownerGate(req);
+  if (!stop) return null;
+  const admins = String(process.env.GS_ADMIN_ACCOUNTS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const me = admins.length ? await sessionAccount(req) : null;
+  return me && admins.includes(me.id) ? null : stop;
 }
 export const clearCookie = () => `${COOKIE}=; ${cookieAttrs()}; Max-Age=0`;

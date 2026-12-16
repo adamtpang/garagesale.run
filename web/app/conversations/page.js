@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { pollVisible } from '../../lib/poll';
 import Photo from '../../components/Photo';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -44,8 +45,8 @@ export default function Conversations() {
         if (alive) setFull((f) => { const n = { ...f }; got.forEach((g) => { if (g && g.id) n[g.id] = g; }); return n; });
       } catch (e) {}
     };
-    load(); const t = setInterval(load, 15000);
-    return () => { alive = false; clearInterval(t); };
+    load(); const end = pollVisible(load, 15000);
+    return () => { alive = false; end(); };
   }, []);
   async function sendReply(jobId, q) {
     setSending(q.id); setErr('');

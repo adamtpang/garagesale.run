@@ -58,11 +58,21 @@ To change Garry later, edit the bot, then use **Share**, **Update template** to 
 
 Nothing on Vercel beyond normal traffic: there's no build per tester. Each tester's Garry runs on their own Grok Bot usage, not yours.
 
+## Letting people in
+
+Nobody needs a code. Garry asks the site for an account, sends its person an approve link, and collects its key after they press **Approve**. Seats are limited to 25 (`GS_BETA_SEATS` in Vercel changes that). When they are full, an invite code still works.
+
+To make one, open `https://garagesale.run/account/invites`. It asks for the owner key. To skip the key, sign in there through your own Garry and put your account id in `GS_ADMIN_ACCOUNTS` in Vercel. Anyone signed in to an account on that list can make invites, so list only your own.
+
+## Archiving old items
+
+`node web/scripts/archive-items.mjs --keep "box truck"` hides every sell item of yours except the ones named. It lists them first, waits for you to type yes, and can undo it with `--restore <ids>`. It changes nothing on Facebook.
+
 ## Changing Garry on the fly
 
 Garry reads `docs/GARRY.md` from `main` at the start of every chat and every routine run, and the newest version wins. So to change how every Garry behaves:
 
-1. Edit `docs/GARRY.md` and merge it. It's docs only, so there's no paid build.
+1. Edit `docs/GARRY.md` and merge it. It's docs only, so there's no paid build. The parts between `<!-- shared:... -->` marks are the exception: they also appear in `/AGENTS.md`, so change them in `web/lib/agentGuide.js`, run `node web/scripts/sync-garry.mjs`, and expect one build.
 2. Every installed Garry picks the change up on its next chat or run. Nobody reinstalls anything.
 
 Two cautions. Anyone who can merge to `main` can change what every tester's Garry does, so keep that to you. And a bot built before this section existed needs one nudge: tell it "Re-read your instructions from the link in your Stay current section", or paste the new `docs/GARRY.md` into it once.

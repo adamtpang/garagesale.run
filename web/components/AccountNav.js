@@ -5,7 +5,7 @@ export default function AccountNav() {
   const [me, setMe] = useState(undefined);
   useEffect(() => {
     let alive = true;
-    fetch('/api/me', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (alive) setMe(j.account || null); }).catch(() => { if (alive) setMe(null); });
+    fetch('/api/me?items=0', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (alive) setMe(j.account || null); }).catch(() => { if (alive) setMe(null); });
     return () => { alive = false; };
   }, []);
   if (me === undefined) return null;
