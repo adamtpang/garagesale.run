@@ -14,7 +14,9 @@ export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 // so one account's activity never pushes another's jobs out of its feed.
 const ACCT = /^[a-z0-9]{6,40}$/i;
 export const indexPrefix = (owner) => (owner && ACCT.test(owner) ? `account-index/${owner}/` : 'jobs-index/');
-export const indexPath = (job) => `${indexPrefix(job.owner)}${job.id}.json`;
+// An archived job's summary is kept apart from the live ones, so archived items never fill up a feed.
+export const ARCHIVE_INDEX = 'archive-index/';
+export const indexPath = (job) => `${job.archived_at ? ARCHIVE_INDEX : indexPrefix(job.owner)}${job.id}.json`;
 export function summarize(j) {
   const R = j.results || {};
   const L = R.listing || {}; const P = R.price || {}; const I = R.identification || {};
@@ -25,7 +27,7 @@ export function summarize(j) {
     price: L.price ?? P.recommended ?? null, low: P.low ?? null, high: P.high ?? null, median: P.median ?? null,
     listing_url: j.listing_url || null, question: j.question ? j.question.message : null,
     inquiries: inq.length, inquiries_drafted: inq.filter((q) => q.status === 'drafted').length,
-    max_price: j.max_price ?? null, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
+    max_price: j.max_price ?? null, archived_at: j.archived_at || undefined, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
   };
 }
 
@@ -82,10 +84,11 @@ export async function recentJobs(limit = 15, owner = null) {
   const sums = (await Promise.all(top.map(async (b) => {
     try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
   }))).filter(Boolean);
-  return sums.filter((j) => (j.owner || null) === (owner || null)).filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
+  return sums.filter((j) => !j.archived_at && (j.owner || null) === (owner || null)).filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
 }
 
-export async function getJob(id) {
+// An archived job reads as missing everywhere. Only the archive tool asks for it with { archived: true }.
+export async function getJob(id, { archived = false } = {}) {
   if (!validId(id)) return null;
   const { blobs } = await list({ prefix: prefix(id), limit: 1000 });
   if (!blobs.length) return null;
@@ -98,7 +101,7 @@ export async function getJob(id) {
     try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {}
     await forget(prefix(id));
   }
-  return job;
+  return job.archived_at && !archived ? null : job;
 }
 
 // The same newest version, for pages that only show a job. Versions are immutable, so a cached listing can only
@@ -109,7 +112,51 @@ export async function getJobCached(id) {
   if (!blobs.length) return null;
   blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
   const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
-  return r.ok ? r.json() : null;
+  const job = r.ok ? await r.json() : null;
+  return job && job.archived_at ? null : job;
+}
+
+// ---- archive: the site owner's own items only ----
+
+// Every summary in the owner's live feed (or in the archive), however many there are.
+export async function ownerSummaries({ archived = false } = {}) {
+  const pre = archived ? ARCHIVE_INDEX : indexPrefix(null);
+  const blobs = [];
+  let cursor;
+  do {
+    const page = await list({ prefix: pre, limit: 1000, cursor });
+    blobs.push(...page.blobs);
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  const read = async (b) => {
+    const r = await fetch(`${b.url}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`could not read ${b.pathname}`);
+    return { ...(await r.json()), index_url: b.url };
+  };
+  const out = [];
+  for (let i = 0; i < blobs.length; i += 20) out.push(...await Promise.all(blobs.slice(i, i + 20).map(read)));
+  return out.filter((j) => !j.owner);
+}
+// Archives one item, or brings it back. The job and its photos stay: only its old summary is taken away.
+export async function setArchived(summary, on) {
+  const job = await getJob(summary.id, { archived: true });
+  if (!job || job.owner) return false;
+  if (on) job.archived_at = now(); else delete job.archived_at;
+  addLog(job, on ? 'Archived by the site owner' : 'Restored by the site owner');
+  // The new summary must be written before the old one goes, or the item would be lost from both lists.
+  await put(indexPath(job), JSON.stringify(summarize(job)), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+  await saveJob(job);
+  await del(summary.index_url);
+  await forget(indexPrefix(null));
+  return true;
+}
+// Takes archived items out of the bot's queue, so no one works on them. One listing covers all of them.
+export async function dropPending(ids) {
+  const gone = new Set(ids);
+  const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
+  const urls = blobs.filter((b) => { const m = PENDING_NAME.exec(b.pathname); return m && gone.has(m[2]); }).map((b) => b.url);
+  if (urls.length) await del(urls);
+  return urls.length;
 }
 
 export async function uploadImage(id, file) {
