@@ -58,7 +58,7 @@ A new job is written to Vercel Blob by [`web/lib/store.js`](web/lib/store.js). E
 
 If the job has an account, [`web/lib/wake.js`](web/lib/wake.js) POSTs to the webhook that account's Garry registered. The webhook URL and key are stored encrypted. If the job has no account, `fireWebhook` POSTs to `GST_WEBHOOK_URL` when that variable is a valid URL.
 
-Garry claims one piece of work with `POST /api/jobs/<id>/dispatched` before doing it, then reports `POST /api/jobs/<id>/done`. Events are `created`, `answered`, `approved`, and `reply_approved`. [`docs/GARRY.md`](docs/GARRY.md) is the sequence.
+Garry claims one piece of work with `POST /api/jobs/<id>/dispatched` before doing it, then reports `POST /api/jobs/<id>/done`. Events are `created`, `answered`, `approved`, `find_groups`, `target_approved`, and `reply_approved`. [`docs/GARRY.md`](docs/GARRY.md) is the sequence.
 
 An account job can be approved only by that account's session, or by the approve link made for that one item. A bot cannot move an account's item past approval. A job with no account can be approved only with the owner key (`GS_OWNER_KEY`, or `GS_LEDGER_KEY` if the owner key is unset). Those checks are `canAct` in [`web/lib/accounts.js`](web/lib/accounts.js) and `linkApproves` in [`web/lib/tokens.js`](web/lib/tokens.js).
 

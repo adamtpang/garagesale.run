@@ -26,7 +26,7 @@ export function summarize(j) {
     id: j.id, owner: j.owner || null, kind: j.kind, stage: j.stage, test: !!j.test, created_at: j.created_at, updated_at: j.updated_at,
     title: j.kind === 'buy' ? j.query : (L.title || I.name || ''), image_url: j.image_url || null,
     price: L.price ?? P.recommended ?? null, low: P.low ?? null, high: P.high ?? null, median: P.median ?? null,
-    listing_url: j.listing_url || null, question: j.question ? j.question.message : null,
+    listing_url: j.listing_url || null, marketplace_held: j.marketplace_held || undefined, question: j.question ? j.question.message : null,
     inquiries: inq.length, inquiries_drafted: inq.filter((q) => q.status === 'drafted').length,
     max_price: j.max_price ?? null, archived_at: j.archived_at || undefined, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
   };
@@ -229,11 +229,11 @@ export async function hasWork(id) {
 export async function listPending() {
   const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
   const items = await Promise.all(blobs.map(async (b) => {
-    const m = b.pathname.match(/^pending\/([a-z0-9]+)__([a-z]+)__([a-z_]+)(?:__([a-z0-9]+))?\.json$/i);
+    const m = PENDING_NAME.exec(b.pathname);
     if (!m) return null;
     let payload = null; let owner = null;
     try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) { const body = await r.json(); payload = body.payload ?? null; owner = body.owner || null; } } catch (e) {}
-    return { job_id: m[1], owner, kind: m[2], event: m[3], key: m[4] || '', payload, at: b.uploadedAt };
+    return { job_id: m[2], owner, kind: m[3], event: m[4], key: m[5] || '', payload, at: b.uploadedAt };
   }));
   return items.filter(Boolean);
 }
@@ -248,7 +248,8 @@ export async function clearPending(id, event, key) {
 }
 // Which queued items one claim covers. With a key: exactly that item. Without one (the site owner's older
 // relay): every item of that event for the job, as before.
-export const PENDING_NAME = /^(pending|claimed)\/([a-z0-9]+)__([a-z]+)__([a-z_]+)(?:__([a-z0-9]+))?\.json$/i;
+// An event name has single underscores only, so a key made of letters alone is never read as part of it.
+export const PENDING_NAME = /^(pending|claimed)\/([a-z0-9]+)__([a-z]+)__([a-z]+(?:_[a-z]+)*)(?:__([a-z0-9]+))?\.json$/i;
 export function claimMatches(pathname, event, key) {
   const m = PENDING_NAME.exec(pathname);
   if (!m) return false;
@@ -298,13 +299,20 @@ export async function listStalled(owner, nowMs = Date.now()) {
   }));
   return items.filter(Boolean).sort((a, b) => (a.claimed_at < b.claimed_at ? -1 : 1));
 }
-export async function queue(job, event, payload) {
-  if (job.test) { addLog(job, `Test job: "${event}" not queued for the worker`); await saveJob(job); return job; }
-  markPending(job, event, payload);
+export const queue = (job, event, payload) => queueAll(job, [[event, payload]]);
+// Several pieces of work at once. The job is saved once, before any bot is woken, so a fast bot's first report is
+// never overwritten by a second save.
+export async function queueAll(job, work) {
+  for (const [event, payload] of work) {
+    if (job.test) addLog(job, `Test job: "${event}" not queued for the worker`); else markPending(job, event, payload);
+  }
   await saveJob(job);
-  const key = await indexPending(job, event, payload);
-  // An account's Garry is woken right away. If that fails, the work is still waiting in /api/pending.
-  await wakeGarry(job, event, payload, key);
+  if (job.test) return job;
+  for (const [event, payload] of work) {
+    const key = await indexPending(job, event, payload);
+    // An account's Garry is woken right away. If that fails, the work is still waiting in /api/pending.
+    await wakeGarry(job, event, payload, key);
+  }
   return job;
 }
 export const isTest = (req, form) => req.headers.get('x-gst-test') === '1' || (form && String(form.get('test') || '') === '1');

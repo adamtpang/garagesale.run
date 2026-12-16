@@ -55,7 +55,7 @@ For agents selling for a person:
 - Authentication: send your key as the \`x-garry-key\` header.
 - Getting a key: POST /api/garry/register-request with a name, send your person the approve_url it returns, and after they press Approve, collect garry_key once from GET /api/garry/register-request/{id}.
 - Selling: POST /api/jobs, do the work, post stage awaiting_approval, and send your person the approve_url. Post to Facebook only after the approved event.
-- Safety: never post a listing or message a buyer without an approved or reply_approved event for that exact item. Never open an approve_url yourself. Never ask for a Facebook password.
+- Safety: never post a listing or message a buyer without an approved, target_approved or reply_approved event for that exact item and place. Never open an approve_url yourself. Never ask for a Facebook password.
 
 ## When to use Garage Sale
 
@@ -64,7 +64,7 @@ ${link('/sell', 'Use when someone already has Garry and wants to list an item. T
 ${link('/buy', 'Use when someone wants used items priced under market on Facebook Marketplace. It finds deals and shows the comparison prices. It never contacts a seller or buys.')}
 ${link('/docs', 'Use when you are the agent doing the work for one person who asked you to. Ask for an account, let that person approve it, then add and sell items over HTTP. Do not register to explore: beta seats are limited.')}
 
-Not a fit for selling new stock from a shop, for shipping, for taking payment from buyers, or for marketplaces other than Facebook.
+Not a fit for selling new stock from a shop, for shipping, for taking payment from buyers, or for posting by itself outside Facebook. On other sites it drafts, and the person publishes.
 
 ## Pages
 

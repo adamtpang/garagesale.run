@@ -35,7 +35,7 @@ export function openapi(site) {
   for (const e of ENDPOINTS) (paths[e.p] = paths[e.p] || {})[e.m.toLowerCase()] = operation(e);
   return {
     openapi: '3.1.0',
-    info: { title: 'Garage Sale API', version: '1.0.0', summary: "Sell a person's things on Facebook Marketplace, with their approval.", description: `Read ${site}/AGENTS.md first. Never post a listing or message a buyer without an approved or reply_approved event.` },
+    info: { title: 'Garage Sale API', version: '1.0.0', summary: "Sell a person's things on Facebook Marketplace, with their approval.", description: `Read ${site}/AGENTS.md first. Never post a listing or message a buyer without an approved, target_approved or reply_approved event.` },
     servers: [{ url: site }],
     externalDocs: { description: 'Guide for agents', url: `${site}/AGENTS.md` },
     tags: Object.entries(TAGS).map(([name, description]) => ({ name, description })),

@@ -1,6 +1,7 @@
 import { botPrincipal, canWork } from '../../../../../lib/accounts';
 import { getJob, saveJob, addLog, json } from '../../../../../lib/store';
 import { skipsApproval, undoesApproval } from '../../../../../lib/newJob';
+import { followStage, marketplaceStop, readChannels, readGroups, recommendChannels, reportTarget } from '../../../../../lib/channels';
 import { approveLink, originOf } from '../../../../../lib/tokens';
 export const dynamic = 'force-dynamic';
 
@@ -8,13 +9,17 @@ export async function POST(req, { params }) {
   const who = await botPrincipal(req);
   if (!who) return json({ error: 'unauthorized' }, 401);
   const body = await req.json().catch(() => null);
-  if (!body || !body.type) return json({ error: 'body must have type log|stage|result' }, 400);
+  if (!body || !body.type) return json({ error: 'body must have a type' }, 400);
   const job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   if (!canWork(job, who)) return json({ error: 'This job belongs to another account.' }, 403);
   const moving = body.type === 'log' || body.type === 'stage' ? String(body.stage || '') : '';
   if (moving && skipsApproval(job, moving)) return json({ error: `This item can't move to ${moving} before your person approves it.`, reason: 'needs-approval', ...(job.stage === 'awaiting_approval' ? approveLink(job, originOf(req)) : {}) }, 409);
   if (moving && undoesApproval(job, moving)) return json({ error: 'This item is already approved.', reason: 'already-approved', hint: 'Go on with the approved event. To change the item, ask your person.' }, 409);
+  // Saying where the listing is live counts as moving to live.
+  const held = marketplaceStop(job, moving || (body.type === 'result' && body.listing_url ? 'live' : ''));
+  if (held) return json({ error: held.error, reason: held.reason, hint: held.hint }, held.status);
+  if (body.type === 'result' && body.listing_url && skipsApproval(job, 'live')) return json({ error: "This item can't have a listing_url before your person approves it.", reason: 'needs-approval' }, 409);
   if (body.type === 'log') {
     if (body.stage) job.stage = String(body.stage);
     addLog(job, body.message ?? '', body.stage || job.stage, 'worker');
@@ -27,6 +32,17 @@ export async function POST(req, { params }) {
     job.results = { ...(job.results || {}), ...fields };
     if (fields.listing_url) job.listing_url = fields.listing_url;
     addLog(job, `Result: ${Object.keys(fields).join(', ') || 'empty'}`, job.stage, 'worker');
+  } else if (body.type === 'channels' || body.type === 'groups') {
+    if (job.kind !== 'sell') return json({ error: 'Only sell jobs have places to sell.' }, 400);
+    const read = body.type === 'channels' ? readChannels(job, body.channels) : readGroups(job, body.groups);
+    if (read.error) return json({ error: read.error, hint: read.hint }, 400);
+    job[body.type] = read[body.type];
+    addLog(job, body.type === 'channels' ? `Best places to sell it: ${job.channels.map((c) => c.name).join(', ')}` : `Found ${job.groups.length} Facebook group${job.groups.length === 1 ? '' : 's'} to choose from`, job.stage, 'worker');
+  } else if (body.type === 'target') {
+    const did = reportTarget(job, body);
+    if (did.error) return json({ error: did.error, reason: did.reason, hint: did.hint }, did.status);
+    const t = did.target;
+    addLog(job, { working: `Working on ${t.name}`, posted: `Posted in ${t.name}`, in_review: `Sent to ${t.name}. A group admin has to approve it`, draft_ready: `Draft filled in on ${t.name}. Stopped at: ${t.stopped_at}`, failed: `${t.name}: ${t.problem}` }[t.state], job.stage, 'worker');
   } else if (body.type === 'question') {
     if (!body.message) return json({ error: 'message required' }, 400);
     job.question = { message: String(body.message).slice(0, 500), field: body.field ? String(body.field).slice(0, 60) : '', ts: new Date().toISOString() };
@@ -52,6 +68,8 @@ export async function POST(req, { params }) {
   } else {
     return json({ error: 'unknown type' }, 400);
   }
+  if (moving === 'awaiting_approval' && job.kind === 'sell' && !job.channels) job.channels = recommendChannels(job);
+  followStage(job);
   await saveJob(job);
   // The draft is ready: hand back the link to send the person. It is made here, never stored with the item.
   if (moving === 'awaiting_approval' && job.kind === 'sell') return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person. Do not post until you get the approved event.' });

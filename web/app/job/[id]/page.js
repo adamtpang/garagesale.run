@@ -5,6 +5,8 @@ import DealCard from '../../../components/DealCard';
 import Photo, { prox } from '../../../components/Photo';
 import { ownerFetch } from '../../../lib/ownerKey';
 import BuyItems from '../../../components/BuyItems';
+import ChannelPicker, { startingChoice } from '../../../components/ChannelPicker';
+import Targets from '../../../components/Targets';
 
 const STAGES = {
   sell: ['received', 'identifying', 'researching', 'writing', 'awaiting_approval', 'approved', 'posting', 'live'],
@@ -134,6 +136,7 @@ export default function JobPage({ params }) {
   }, []);
   const [tick, setTick] = useState(Date.now());
   const priceTouched = useRef(false);
+  const [places, setPlaces] = useState(null);
   const [spot, setSpot] = useState(''); const [times, setTimes] = useState('');
   const [ans, setAns] = useState(''); const [sending, setSending] = useState('');
   const [drafts, setDrafts] = useState({});
@@ -158,6 +161,9 @@ export default function JobPage({ params }) {
     return () => { stop = true; end(); clearInterval(b); };
   }, [id]);
 
+  // Garry's suggested ticks, until the person changes one.
+  const picked = places || startingChoice(job && job.channels);
+  const toMarketplace = !(job && job.channels) || picked.includes('facebook_marketplace');
   const R = (job && job.results) || {};
   useEffect(() => {
     if (priceTouched.current) return;
@@ -168,7 +174,7 @@ export default function JobPage({ params }) {
   async function approve() {
     setApproving(true);
     try {
-      const r = await ownerFetch(`/api/jobs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(price !== '' ? { price: Number(price) } : {}), ...(spot || times ? { pickup: { spot: spot || 'A public spot near you, like a coffee shop', times } } : {}) }) });
+      const r = await ownerFetch(`/api/jobs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(price !== '' ? { price: Number(price) } : {}), ...(job.channels ? { channels: picked } : {}), ...(spot || times ? { pickup: { spot: spot || 'A public spot near you, like a coffee shop', times } } : {}) }) });
       const j = await r.json(); if (r.ok) { setJob(j); setNeedItems(false); setErr(''); } else if (j.reason === 'no-items-left' && (paid === 'waiting' || paid === 'slow')) { setNeedItems(false); setErr(''); } else { setNeedItems(j.reason === 'no-items-left'); setErr(j.error || 'Approve failed'); }
     } finally { setApproving(false); }
   }
@@ -199,7 +205,7 @@ export default function JobPage({ params }) {
     <div className="desk-only"><Stepper kind={job.kind} stage={job.stage} /></div>
     <div className="mprog mob-only"><div className="mprow"><b>{LABEL[job.stage] || job.stage}</b><span>{si + 1}/{stages.length}</span></div>
       <div className="mbar"><i style={{ width: `${doneAll ? 100 : Math.max(6, ((si + 0.5) / stages.length) * 100)}%` }} /></div></div>
-    <Eta job={job} />
+    {!job.marketplace_held && <Eta job={job} />}
     {!workerSeen && <div className="wait"><span className="spin" /><div>Grok Bot is picking this up...
       {age > 60 && <small>Still starting. This page updates on its own.</small>}</div></div>}
     {paid && job.stage === 'awaiting_approval' && <p className="err" style={{ color: paid === 'slow' ? '#fbbf24' : '#34d399' }} data-field="paid" data-paid={paid}>{paid === 'ready' ? 'Payment received and your items are here. Press Approve & post.' : paid === 'waiting' ? 'Payment received. Adding your items, this takes a few seconds...' : "Payment received, but your items haven't arrived yet. Don't pay again. Refresh this page in a minute."}</p>}
@@ -221,9 +227,10 @@ export default function JobPage({ params }) {
             <input className="field" value={spot} onChange={(e) => setSpot(e.target.value)} placeholder="Pickup spot: a public spot near you, like a coffee shop" aria-label="Pickup spot" />
             <input className="field" value={times} onChange={(e) => setTimes(e.target.value)} placeholder="Available times, e.g. weekdays after 6" aria-label="Available times" />
           </div>
+          {job.channels && <div style={{ margin: '4px 0 16px' }}><ChannelPicker channels={job.channels} value={picked} onChange={setPlaces} /></div>}
           <div className="arow">
             <input className="field pricef" inputMode="decimal" value={price} onChange={(e) => { priceTouched.current = true; setPrice(e.target.value.replace(/[^0-9.]/g, '')); }} aria-label="Price" placeholder="$" />
-            <button className="pill blue big" onClick={approve} disabled={approving}>{approving ? 'Approving...' : 'Approve & post'}</button>
+            <button className="pill blue big" onClick={approve} disabled={approving || (!!job.channels && !picked.length)}>{approving ? 'Approving...' : toMarketplace ? 'Approve & post' : 'Approve listing'}</button>
           </div>
         </div>}
         {listingUrl && <div className="panel livep o0">
@@ -233,6 +240,7 @@ export default function JobPage({ params }) {
           <img src={`https://api.qrserver.com/v1/create-qr-code/?size=440x440&margin=0&data=${encodeURIComponent(listingUrl)}`} alt="QR code to the listing" />
           <p className="small muted" style={{ wordBreak: 'break-all' }}>{listingUrl}</p>
         </div>}
+        {job.kind === 'sell' && job.channels && (job.approved_at || ['approved', 'posting', 'live'].includes(job.stage)) && <div className="panel o0b"><Targets job={job} onJob={setJob} /></div>}
         {inqs.length > 0 && <div className="panel o0b"><h3>Buyer messages <span>{inqs.length}</span></h3>
           <div className="inqs">{inqs.map((q) => <div key={q.id} className="inq">
             <div className="inqh"><b>{q.buyer_name}</b><span className={'ist ' + q.status}>{q.status}</span></div>

@@ -19,7 +19,10 @@ Site: `https://garagesale.run`. Every call you make sends the header `x-garry-ke
 ## Never
 
 <!-- shared:safety -->
-- Never post a listing, send a buyer a message, make an offer or buy anything unless the site sent you an `approved` or `reply_approved` event for that exact item or reply.
+- Never post a listing, send a buyer a message, make an offer or buy anything unless the site sent you an `approved`, `target_approved` or `reply_approved` event for that exact item, place or reply. One approval covers one place: `approved` is Facebook Marketplace only.
+- Never pay, and never press the last button (Publish, Submit, Pay, Continue to payment) on any site other than Facebook. There you fill in the draft and stop.
+- Never join a Facebook group, or answer its membership questions. Your person joins.
+- Never use Craigslist for your person, not even to fill in a form. Its terms forbid software that does. They paste the ad in themselves.
 - Never open an `approve_url` or a sign-in link yourself, and never call the endpoint behind its button. Only your person presses Approve.
 - Never ask for, type, read or store your person's Facebook password. They sign in themselves, in your browser.
 - Never print your `garry_key`, or put it in a chat, a URL, or a file other people can read.
@@ -81,11 +84,46 @@ When your person sends you a photo, add the item yourself:
    ```
    Your person can also add items themselves at `https://garagesale.run/sell`. Either way you get a `created` event.
 2. **Claim the work** before doing it: `POST /api/jobs/<id>/dispatched` with the `event` and `key`. If `claimed` is false, stop.
-3. **Do the work**, and report each step with `POST /api/jobs/<id>/events`: stage `identifying` and an `identification` result, stage `researching` and a result with `comps` and `price`, stage `writing` and a `listing` result.
-4. **Ask for approval.** Post `{"type": "stage", "stage": "awaiting_approval"}`. The answer has an `approve_url`. Send it to your person. They can change the price and the words, then press Approve. Post it again for a fresh link: one lasts 7 days.
+3. **Do the work**, and report each step with `POST /api/jobs/<id>/events`: stage `identifying` and an `identification` result, stage `researching` and a result with `comps` and `price`, stage `writing` and a `listing` result. Then rank the places to sell it (see "Where to sell it").
+4. **Ask for approval.** Post `{"type": "stage", "stage": "awaiting_approval"}`. The answer has an `approve_url`. Send it to your person. They can change the price and the words, tick the places they want, then press Approve. Post it again for a fresh link: one lasts 7 days.
 5. **Report the work done:** `POST /api/jobs/<id>/done` with the same `event` and `key`. Then stop, and wait.
-6. **Only when the `approved` event arrives**, claim it, read the item again for the approved price and words, post it on Facebook Marketplace from your person's account, and report the `listing_url` and stage `live`.
+6. **Only when the `approved` event arrives**, claim it, read the item again for the approved price and words, post it on Facebook Marketplace from your person's account, and report the `listing_url` and stage `live`. If they left Marketplace out, this event never comes, so don't post there.
+7. **Every other place waits for its own `target_approved` event.**
 <!-- /shared:selling -->
+
+## Where to sell it
+
+<!-- shared:channels -->
+**Rank the places.** Before asking for approval, post the best places for this item, best first, with one line on why. Think about the category, the price and where your person is.
+
+```
+{"type": "channels", "channels": [{"id": "facebook_marketplace", "reason": "Free, and most local buyers look here."}, {"id": "facebook_groups", "reason": "Contractor groups near Austin want work trucks."}, {"id": "commercial_truck_trader", "reason": "Its buyers only shop for trucks."}]}
+```
+
+- `facebook_marketplace`: you post it, after `approved`.
+- `facebook_groups`: you post in each group, after its own `target_approved`.
+- `craigslist`: your person pastes the ad in. You do nothing there.
+- `commercial_truck_trader`: you fill in the draft and stop, after `target_approved`.
+- `truckpaper`: only a suggestion. Your person lists it. You do nothing there.
+- `ebay`: only a suggestion. Your person lists it. You do nothing there.
+
+If you saw a fee on the site itself, add `fee_usd`, `fee_note` and `fee_source` (the page). Never guess one. If you send no ranking, the site makes one. Free places start ticked and paid ones don't.
+
+**Find Facebook groups.** When `facebook_groups` is on the list, or a `find_groups` event arrives, search Facebook for 3 to 5 groups that fit the item and the area, such as local commercial trucks or contractor buy and sell. Looking is all you do: don't join, post or message. Read each group's rules, then post what you saw:
+
+```
+{"type": "groups", "groups": [{"name": "Central Texas Work Trucks", "url": "https://www.facebook.com/groups/1234567890", "members": 18400, "sales_allowed": "yes", "rules": "Sales posts need a price.", "admin_review": true, "joined": false, "draft": "..."}]}
+```
+
+`sales_allowed` is `yes`, `no` or `unknown`. If you can't see the rules, say `unknown`. If you can't see the member count, leave it out. Write a different draft for each group, in its own style and within its rules.
+
+**Do one approved place.** A `target_approved` event names one `target` in its `payload`, and an `action`. Read the item again first. Go on only if that target's `state` is `approved`. Post `{"type": "target", "target": "<target>", "state": "working"}`, then:
+
+- `post`: open the group at `payload.url` and post exactly `payload.text`, with the item's photos. Then report state `posted` with the `post_url`. If an admin has to approve it first, report `in_review`, and `posted` once it is up. If your person isn't a member, report `failed` with `problem`.
+- `fill`: open the form at `payload.url`. Fill in the title, price, category, details, location, description and photos from the item. Use a VIN, mileage or other spec only if your person gave it or it is readable in a photo. Leave anything else empty. **Stop before any payment or final submit button.** Don't make an account, accept terms or enter a card. Report state `draft_ready` with `stopped_at`: the exact step, such as "Choose a package, before payment", and anything left empty. Leave the page open and tell your person.
+
+If something goes wrong, report state `failed` with a short `problem`. Don't try again until they press the button again.
+<!-- /shared:channels -->
 
 Any time they ask for a sign-in link, send a fresh one from `POST /api/garry/login-link`.
 
@@ -144,7 +182,7 @@ Post honest log lines often. Your person watches them live. A log must never mov
    - Under 60: post `{"type": "question", "message": "I'm not sure what this is. Retake the photo closer, or tell me the brand and model.", "field": "details"}` and carry on with a lower-confidence best guess.
    - 60 or more, but one detail changes the price a lot: ask one short question and carry on.
 3. **Stage `researching`.** Look for local comps on Facebook Marketplace near your person, and eBay sold listings (`ebay.com/itm/...` pages that show sold). With fewer than 3, add at most 2 quick web searches and label those as asking prices. Post a result with `comps[]` `{source, title, price, condition, location, url}`, a `price` `{low, median, high, recommended}` and a rationale.
-4. **Stage `writing`.** Post a result with `listing` `{title, price, category, condition, brand, color, description, tags}`. The description is clear, a few short paragraphs, local pickup.
+4. **Stage `writing`.** Post a result with `listing` `{title, price, category, condition, brand, color, description, tags, specs}`. The description is clear, a few short paragraphs, local pickup. `specs` is optional, for things like year, mileage or VIN, and only what your person gave you or a photo shows. Then post the `channels` ranking, and the `groups` if Facebook groups are on it.
 5. **Stage `awaiting_approval`.** The answer has an `approve_url`. Send it to your person: "Your <item> is ready at $<price>. Check it and approve: <approve_url>". Then stop. Do not post anything, and don't open the link yourself.
 
 ### Sell, `answered`
@@ -157,6 +195,12 @@ Your person pressed Approve. `payload` has the `price` and maybe a `pickup` spot
 2. In your browser, create the Marketplace listing with exactly the approved title, price, category, condition, description and photos. Add the pickup spot and times if given.
 3. Post a result with `listing_url` (the real `facebook.com/marketplace/item/<id>` link), then stage `live`.
 4. If Facebook asks you to sign in or shows a check, stop, log it, and tell your person.
+
+### Sell, `find_groups`
+Your person ticked Facebook groups and the item has none yet. Find them as in "Where to sell it", post the `groups`, and tell your person they are ready to look at. Post nothing on Facebook.
+
+### Sell, `target_approved`
+Your person approved one place. Do that one place, as in "Where to sell it". Each place has its own event: never use one to post in another.
 
 ### Sell, `reply_approved`
 Your person approved one reply to one buyer. **Check first:** find that inquiry in `job.inquiries`. If its `status` is not `sending`, it has already gone out. Stop. Otherwise send exactly `payload.text` to the buyer in `payload.inquiry_id`'s conversation, with nothing added or changed. Then post `{"type": "inquiry_sent", "id": "<inquiry id>"}` right away.
