@@ -107,6 +107,10 @@ Set these on the host. None of them belong in the repo.
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Checkout and the signed webhook at `/api/billing/webhook`. Both must be set or payments stay off |
 | `XAI_API_KEY` | On-site helper. `XAI_MODEL` defaults to `grok-4-fast-non-reasoning` |
 
+## Context for a distribution upgrade
+
+How a future change should find Facebook Groups for one item, draft a post per group, and offer free listing sites before paid ones is in [`docs/context/README.md`](docs/context/README.md). A coding session should start at [`CLAUDE.md`](CLAUDE.md). Those files are a spec. They are not Garry's live instructions. Live instructions stay in [`docs/GARRY.md`](docs/GARRY.md).
+
 ## Also in this repository
 
 These programs sit beside the Next.js app in the same git history.
