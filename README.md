@@ -4,7 +4,7 @@ Garage Sale helps one person sell and buy on Facebook Marketplace. You snap a ph
 
 Live site: [https://garagesale.run](https://garagesale.run)
 
-The app is Next.js in [`web/`](web/). The homepage says it was built in 2.5 hours with Grok Bot at the [Grok Bot Hackathon](https://luma.com/x0qss5av?tk=Mdaf1N) in Austin on October 19, 2026. The homepage credits Adam Pang, Pranav, and Isaac. Commit `b0fcdc1` (November 25, 2026) says this is the site that won that hackathon.
+The app is Next.js in [`web/`](web/). The homepage says it was built in 2.5 hours with Grok Bot at the [Grok Bot Hackathon](https://luma.com/x0qss5av?tk=Mdaf1N) in Austin on October 19, 2026. Built by [Adam Pang](https://adampang.com). Commit `b0fcdc1` (November 25, 2026) says this is the site that won that hackathon.
 
 The site footer still links [github.com/adamtpang/grokbothackathon](https://github.com/adamtpang/grokbothackathon). That address is this repository.
 
@@ -12,11 +12,11 @@ The site footer still links [github.com/adamtpang/grokbothackathon](https://gith
 
 Garry is a Grok Bot each person installs on their own account. The install link is in [`web/lib/garry.js`](web/lib/garry.js). Garry's instructions are [`docs/GARRY.md`](docs/GARRY.md). The bot itself is not code in this repo.
 
-1. Garry registers with `POST /api/garry/register` and saves a key. The first 25 accounts can register with no invite. `GS_BETA_SEATS` changes that cap. An invite still works after the cap is full.
-2. Garry sends a sign-in link from `POST /api/garry/login-link`. The link works once, for 10 minutes. Opening it sets a session cookie. There is no password in this app.
+1. Garry asks for an account with `POST /api/garry/register-request` and sends you an approve link. The first 25 accounts need no invite. `GS_BETA_SEATS` changes that cap. An invite code still works after the cap is full.
+2. You open the link and press **Approve**. That makes the account and signs your browser in. Garry then collects its key, once. The link works for 30 minutes. There is no password in this app.
 3. You sign in to Facebook inside Garry's browser. The app does not store the Facebook password.
-4. A photo on `/` or `/sell` creates a sell job. Several photos become a batch at `/batch/[id]`.
-5. Garry identifies the item, looks up prices, and writes a listing. The job page shows the log. It stops at your approval.
+4. A photo on `/` or `/sell` creates a sell job. Garry can also create one from a photo you send it, with `POST /api/jobs`. Several photos become a batch at `/batch/[id]`.
+5. Garry identifies the item, looks up prices, and writes a listing. The job page shows the log. It stops at your approval, and Garry sends you a link to a page where you can edit the draft.
 6. **Approve & post** is the only path that asks Garry to publish. Garry posts from your Facebook in its browser, then stores the Marketplace link.
 7. When a buyer writes, Garry drafts a reply. The reply goes out only after you approve that draft.
 8. A buy query on `/buy` creates a buy job. Garry searches Marketplace and shows deals. The instructions say Garry does not contact the seller.
@@ -48,6 +48,10 @@ Python, FastAPI, and Redis belong to the dex in the last section.
 | `/conversations` | Buyer threads on your jobs |
 | `/connect` | Install Garry, sign-in, item balance |
 | `/enter/[code]` | One-time sign-in link |
+| `/approve/garry/[token]`, `/approve/item/[token]` | Approve a new bot, or one listing |
+| `/account/invites` | The site owner makes an invite code |
+| `/docs` | API docs |
+| `/example/[slug]` | Sample listings |
 | `/about` | Short hackathon note |
 
 A new job is written to Vercel Blob by [`web/lib/store.js`](web/lib/store.js). Each write is a new object under `jobs/<id>/`. The newest object is the job.
@@ -56,7 +60,9 @@ If the job has an account, [`web/lib/wake.js`](web/lib/wake.js) POSTs to the web
 
 Garry claims one piece of work with `POST /api/jobs/<id>/dispatched` before doing it, then reports `POST /api/jobs/<id>/done`. Events are `created`, `answered`, `approved`, and `reply_approved`. [`docs/GARRY.md`](docs/GARRY.md) is the sequence.
 
-An account job can be approved only by that account's session. A job with no account can be approved only with the owner key (`GS_OWNER_KEY`, or `GS_LEDGER_KEY` if the owner key is unset). That check is `canAct` in [`web/lib/accounts.js`](web/lib/accounts.js).
+An account job can be approved only by that account's session, or by the approve link made for that one item. A bot cannot move an account's item past approval. A job with no account can be approved only with the owner key (`GS_OWNER_KEY`, or `GS_LEDGER_KEY` if the owner key is unset). Those checks are `canAct` in [`web/lib/accounts.js`](web/lib/accounts.js) and `linkApproves` in [`web/lib/tokens.js`](web/lib/tokens.js).
+
+For agents, the site serves [`/AGENTS.md`](https://garagesale.run/AGENTS.md), [`/llms.txt`](https://garagesale.run/llms.txt), and an OpenAPI 3.1 spec at [`/api/openapi.json`](https://garagesale.run/api/openapi.json). All of them come from one list, [`web/lib/endpoints.js`](web/lib/endpoints.js), and a test checks it against the real routes.
 
 `GET /api/deals` is public. `POST /api/deals` requires the header `x-worker-key` to match `GST_WORKER_KEY`.
 
@@ -82,7 +88,7 @@ Tests, from `web/`:
 npm test
 ```
 
-That runs `node --test` on `lib/*.test.mjs` (accounts, billing, item packs, and webhooks).
+That runs `node --test` on `lib/*.test.mjs` (accounts, approvals, the agent API, billing, item packs, and webhooks).
 
 ## Environment
 
@@ -96,7 +102,8 @@ Set these on the host. None of them belong in the repo.
 | `GS_SESSION_SECRET` | Signs sessions and encrypts stored webhooks. Falls back to `GST_WORKER_KEY` |
 | `GS_OWNER_KEY` | Lets the owner approve jobs that have no account. `GS_LEDGER_KEY` is the fallback |
 | `GS_BETA_SEATS` | Open accounts before an invite is required. Default 25. `0` requires an invite |
-| `GARAGESALE_BASE_URL` | Origin used when building a sign-in link. Otherwise the request origin is used |
+| `GS_ADMIN_ACCOUNTS` | Account ids, separated by commas, that can make invites without the owner key |
+| `GARAGESALE_BASE_URL` | Origin used when building sign-in and approve links. Otherwise the request origin is used |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Checkout and the signed webhook at `/api/billing/webhook`. Both must be set or payments stay off |
 | `XAI_API_KEY` | On-site helper. `XAI_MODEL` defaults to `grok-4-fast-non-reasoning` |
 
