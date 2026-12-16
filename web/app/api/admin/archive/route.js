@@ -1,5 +1,5 @@
 import { planArchive } from '../../../../lib/archive';
-import { dropPending, json, ownerGate, ownerSummaries, setArchived } from '../../../../lib/store';
+import { dropArchivedPending, json, ownerGate, ownerSummaries, setArchived } from '../../../../lib/store';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 const PER_CALL = 40;
@@ -27,6 +27,6 @@ export async function POST(req) {
       try { ((await setArchived(j, !restoring)) ? done : failed).push(j.id); } catch (e) { failed.push(j.id); }
     }));
   }
-  if (!restoring && done.length) await dropPending(done);
+  if (!restoring) await dropArchivedPending();
   return json({ ok: !failed.length, done: done.length, failed, remaining: plan.archive.length - done.length, kept: what.kept });
 }
