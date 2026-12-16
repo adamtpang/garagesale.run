@@ -1,6 +1,6 @@
 import { botPrincipal, sessionAccount } from '../../../lib/accounts';
 import { wakeGarry } from '../../../lib/wake';
-import { getJob, recentJobs, saveJob, uploadImage, addLog, fireWebhook, markPending, isTest, indexPending, newId, now, json } from '../../../lib/store';
+import { getJob, hasWork, recentJobs, saveJob, uploadImage, addLog, fireWebhook, markPending, isTest, indexPending, newId, now, json } from '../../../lib/store';
 import { fingerprint, readIdempotencyKey, readJob } from '../../../lib/newJob';
 import { derive, originOf } from '../../../lib/tokens';
 export const dynamic = 'force-dynamic';
@@ -37,6 +37,13 @@ export async function POST(req) {
   const id = idem ? derive('idempotency', `${owner || 'owner'}:${idem}`, 12) : newId();
   const job = { id, created_at: now(), stage: 'received', logs: [], results: {} };
   if (owner) job.owner = owner;
+  const workKey = idem ? `i${derive('idempotency-work', id, 15)}` : undefined;
+  // Puts the item in the queue and wakes whoever does the work. The site owner's bot has its own webhook.
+  const start = async (j) => {
+    const key = await indexPending(j, 'created', undefined, workKey);
+    if (!j.owner) await fireWebhook(j, 'created'); else await wakeGarry(j, 'created', null, key);
+    return key;
+  };
   const about = (j) => (bot ? { kind: j.kind, stage: j.stage, url: `${originOf(req)}/job/${j.id}`, status_url: `${originOf(req)}/api/jobs/${j.id}` } : {});
 
   let test = isTest(req);
@@ -63,7 +70,13 @@ export async function POST(req) {
     if (idem) {
       const first = await getJob(id, { archived: true });
       if (first && first.idem !== job.idem) return json({ error: 'This Idempotency-Key was already used for a different item.', reason: 'idempotency-key-reused' }, 409);
-      if (first) return json({ id, ...about(first), replayed: true });
+      if (first) {
+        // If the first try saved the item but failed before queueing it, this retry queues it. pending_event is
+        // cleared when the work is claimed, so an item already picked up is left alone.
+        const waiting = !first.test && !first.archived_at && first.pending_event === 'created';
+        if (waiting && !(await hasWork(id))) await start(first);
+        return json({ id, ...about(first), ...(bot && waiting ? { work: { event: 'created', key: workKey } } : {}), replayed: true });
+      }
     }
     if (file) { job.image_url = await uploadImage(id, file); addLog(job, 'Photo received and stored'); }
     else if (job.kind === 'sell') addLog(job, `Added by ${bot ? 'Garry' : 'the app'} with ${job.images.length} photo${job.images.length === 1 ? '' : 's'}`);
@@ -76,9 +89,7 @@ export async function POST(req) {
     }
     markPending(job, 'created');
     await saveJob(job);
-    const pendingKey = await indexPending(job, 'created', undefined, idem ? `i${derive('idempotency-work', id, 15)}` : undefined);
-    // The site owner's bot is woken by the owner webhook. An account's Garry is woken by the one it registered.
-    if (!job.owner) await fireWebhook(job, 'created'); else await wakeGarry(job, 'created', null, pendingKey);
+    const pendingKey = await start(job);
     if (!bot) return json({ id });
     return json({ id, ...about(job), work: { event: 'created', key: pendingKey }, next: `Claim the work with POST /api/jobs/${id}/dispatched and this event and key. If claimed is false, your webhook run already has it.` }, 201);
   } catch (e) {

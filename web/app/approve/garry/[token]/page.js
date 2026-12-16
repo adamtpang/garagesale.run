@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Approve your Garry · Garage Sale', robots: { index: false }, alternates: {} };
 
 const SAY = {
-  approved: ['Already approved', 'This bot has its account. Go back to your chat and tell it you approved.'],
+  approved: ['Already approved', "Your bot has its account. Go back to your chat and tell it you approved. If you aren't signed in here, ask it for a sign-in link."],
   expired: ['This link has expired', 'It works for 30 minutes. Ask your bot for a new one.'],
   unknown: ["This link isn't valid", 'Check that you opened all of it, or ask your bot for a new one.'],
 };

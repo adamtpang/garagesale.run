@@ -18,6 +18,7 @@ export async function POST(req, { params }) {
     } else { const stop = ownerGate(req); if (stop) return stop; }
   }
   if (job.kind !== 'sell') return json({ error: 'only sell jobs can be approved' }, 400);
+  if (ownerOf(job) && job.approved_at) return json({ error: 'This item is already approved.', reason: 'already-approved' }, 409);
   if (job.stage !== 'awaiting_approval') return json({ error: `job is ${job.stage}, not awaiting_approval` }, 409);
   // An account's item takes a free place here, or a paid one, once. The site owner's own jobs are not counted.
   if (!job.test && ownerOf(job)) {
@@ -26,6 +27,7 @@ export async function POST(req, { params }) {
   }
   const price = Number(body && body.price);
   job.stage = 'approved';
+  job.approved_at = new Date().toISOString();
   const edits = readEdits(body && body.listing);
   if (Object.keys(edits).length) {
     job.results = job.results || {};

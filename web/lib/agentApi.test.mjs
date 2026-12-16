@@ -126,6 +126,10 @@ test('a bot cannot move past approval, or undo one', () => {
   assert.equal(J.skipsApproval(j('writing'), 'awaiting_approval'), false);
   assert.equal(J.skipsApproval(j('writing', { owner: null }), 'live'), false, "the site owner's own bot is unchanged");
   assert.equal(J.undoesApproval(j('approved'), 'awaiting_approval'), true);
+  // Going through a stage in between changes nothing: what counts is whether the person approved.
+  for (const mid of ['done', 'anything', 'writing', undefined]) assert.equal(J.skipsApproval(j(mid), 'live'), true, String(mid));
+  const was = { approved_at: '2026-12-16T18:00:00.000Z' };
+  for (const mid of ['writing', 'anything']) { assert.equal(J.undoesApproval(j(mid, was), 'awaiting_approval'), true, mid); assert.equal(J.skipsApproval(j(mid, was), 'posting'), false, mid); }
   assert.equal(J.undoesApproval(j('awaiting_approval'), 'awaiting_approval'), false, 'asking again for a fresh link is fine');
 });
 

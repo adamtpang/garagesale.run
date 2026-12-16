@@ -49,12 +49,15 @@ export function readIdempotencyKey(v) {
 }
 export const fingerprint = (job) => crypto.createHash('sha256').update(JSON.stringify(Object.keys(job).sort().map((k) => [k, job[k]]))).digest('hex').slice(0, 32);
 
-const BEFORE_APPROVAL = new Set(['received', 'identifying', 'researching', 'writing', 'awaiting_approval']);
 const AFTER_APPROVAL = new Set(['approved', 'posting', 'live']);
+const bound = (job) => job.kind === 'sell' && !!job.owner;
+// approved_at is written only when the person presses Approve, so passing through some other stage can't fake or
+// lose it. An item approved before that mark existed is recognised by its stage.
+export const isApproved = (job) => !!job.approved_at || AFTER_APPROVAL.has(job.stage);
 // A bot can't move an account's sell item past approval. Only the person's Approve does that.
-export const skipsApproval = (job, stage) => job.kind === 'sell' && !!job.owner && AFTER_APPROVAL.has(String(stage)) && BEFORE_APPROVAL.has(job.stage);
+export const skipsApproval = (job, stage) => bound(job) && AFTER_APPROVAL.has(String(stage)) && !isApproved(job);
 // Nor can it put an approved item back up for approval, which would let one item be posted twice.
-export const undoesApproval = (job, stage) => job.kind === 'sell' && !!job.owner && AFTER_APPROVAL.has(job.stage) && String(stage) === 'awaiting_approval';
+export const undoesApproval = (job, stage) => bound(job) && isApproved(job) && String(stage) === 'awaiting_approval';
 
 // What a person may change on the approve page. Empty fields are left as they were.
 export function readEdits(listing) {

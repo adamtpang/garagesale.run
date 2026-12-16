@@ -221,6 +221,11 @@ export async function indexPending(job, event, payload, nonce = Date.now().toStr
   });
   return nonce;
 }
+// Whether an item has any work waiting or being done.
+export async function hasWork(id) {
+  const [a, b] = await Promise.all(['pending', 'claimed'].map((p) => list({ prefix: `${p}/${id}__`, limit: 1 })));
+  return a.blobs.length + b.blobs.length > 0;
+}
 export async function listPending() {
   const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
   const items = await Promise.all(blobs.map(async (b) => {
