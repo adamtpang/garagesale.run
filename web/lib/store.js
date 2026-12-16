@@ -150,10 +150,18 @@ export async function setArchived(summary, on) {
   await forget(indexPrefix(null));
   return true;
 }
-// Takes archived items out of the bot's queue, so no one works on them. One listing covers all of them.
-export async function dropPending(ids) {
-  const gone = new Set(ids);
+// Takes every archived item out of the bot's queue, so no one works on them. It looks at the whole archive, not
+// just the latest batch, so a run that stopped halfway is put right by the next one.
+export async function dropArchivedPending() {
   const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
+  if (!blobs.length) return 0;
+  const gone = new Set();
+  let cursor;
+  do {
+    const page = await list({ prefix: ARCHIVE_INDEX, limit: 1000, cursor });
+    page.blobs.forEach((b) => gone.add(b.pathname.slice(ARCHIVE_INDEX.length, -5)));
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
   const urls = blobs.filter((b) => { const m = PENDING_NAME.exec(b.pathname); return m && gone.has(m[2]); }).map((b) => b.url);
   if (urls.length) await del(urls);
   return urls.length;
