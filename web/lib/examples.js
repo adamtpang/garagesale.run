@@ -10,8 +10,8 @@ export const EXAMPLES = [
   { slug: 'office-chair', chip: 'Office chair', photo: '/items/chair.jpg', alt: 'Black mesh office chair with armrests on a white background', title: 'Ergonomic mesh office chair, black', price: 140, condition: 'Used, good', category: 'Furniture',
     credit: { name: 'Brooklyn Museum', license: 'CC BY 3.0', page: 'https://commons.wikimedia.org/wiki/File:Aeron_chair_Brooklyn_Museum.jpg' },
     description: ['Black ergonomic office chair with a mesh seat and back, padded armrests and five wheels.', 'The mesh has no tears. Small scuffs on the base.', 'Local pickup. It rolls, but bring a car with room for it.'] },
-  { slug: 'camera', chip: 'Camera', photo: '/items/camera.jpg', alt: 'Black Sony a7R camera body with no lens attached', title: 'Sony a7R mirrorless camera, body only', price: 900, condition: 'Used, good', category: 'Cameras',
+  { slug: 'camera', chip: 'Camera', photo: '/items/camera.jpg', alt: 'Black Sony a7R IV camera body with no lens attached', title: 'Sony a7R IV mirrorless camera, body only', price: 900, condition: 'Used, good', category: 'Cameras',
     credit: { name: 'Franz van Duns', license: 'CC BY-SA 4.0', page: 'https://commons.wikimedia.org/wiki/File:Sony_Alpha_7R_IV_elevated_front_view_of_camera_body_with_exposed_sensor.jpg' },
-    description: ['Sony a7R full-frame mirrorless camera. Body only, no lens.', 'Light wear on the grip. Buttons and dials all work.', 'Local pickup. Bring an E-mount lens and take some test shots first.'] },
+    description: ['Sony a7R IV full-frame mirrorless camera. Body only, no lens.', 'Light wear on the grip. Buttons and dials all work.', 'Local pickup. Bring an E-mount lens and take some test shots first.'] },
 ];
 export const getExample = (slug) => EXAMPLES.find((e) => e.slug === slug) || null;
