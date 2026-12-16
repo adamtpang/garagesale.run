@@ -4,6 +4,7 @@
 // a target is written only by approveTarget, which only the person's button reaches. A bot reports what it did
 // with reportTarget, and that refuses any target without it.
 import { isApproved } from './newJob.js';
+import { nextGroupAt, nextWaiting } from './pacing.js';
 
 // mode: listing (the normal Marketplace flow), groups (each group approved on its own), fill (Garry fills in the
 // form and stops before paying or publishing), suggest (only a recommendation).
@@ -137,10 +138,24 @@ export function approveTarget(job, id, { text: words } = {}, at = new Date().toI
     if (!post) return no('Write the post first.', 'bad-request', undefined, 400);
     t.approved_text = post;
   }
-  for (const k of ['post_url', 'stopped_at', 'problem', 'updated_at']) delete t[k];
-  t.approved_at = at; t.state = 'approved';
-  if (!isGroup(t)) { t.selected = true; t.chosen = true; }
-  return { target: t, event: 'target_approved', payload: isGroup(t) ? { target: id, action: 'post', url: t.url, text: t.approved_text } : { target: id, action: 'fill', url: CHANNELS[id].url } };
+  for (const k of ['post_url', 'stopped_at', 'problem', 'updated_at', 'released_at']) delete t[k];
+  t.approved_at = at;
+  if (!isGroup(t)) { t.state = 'approved'; t.selected = true; t.chosen = true; return { target: t, event: 'target_approved', payload: { target: id, action: 'fill', url: CHANNELS[id].url } }; }
+  // Another group post went out a moment ago, so this one waits its turn. It is approved, but no work is queued.
+  if (nextGroupAt(job.groups, id) > Date.parse(at)) { t.state = 'waiting'; return { target: t, event: null }; }
+  return release(t, at);
+}
+function release(t, at) {
+  t.state = 'approved'; t.released_at = at;
+  return { target: t, event: 'target_approved', payload: { target: t.id, action: 'post', url: t.url, text: t.approved_text } };
+}
+// Sends out the next group the person already approved. It never approves anything.
+export function releaseNext(job, at = new Date().toISOString()) {
+  const t = nextWaiting(job.groups);
+  if (!t || !t.approved_at) return no('No approved group is waiting.', 'nothing-waiting', 'Your person approves each group with its own button.');
+  const due = nextGroupAt(job.groups, t.id);
+  if (due > Date.parse(at)) return { ...no('It is too soon for the next group post.', 'too-soon', 'Wait until next_at, then ask again. Groups go out one at a time so your person does not look like a spammer.'), next_at: new Date(due).toISOString() };
+  return release(t, at);
 }
 
 const NEXT = { approved: ['working', 'posted', 'in_review', 'draft_ready', 'failed'], working: ['posted', 'in_review', 'draft_ready', 'failed'], in_review: ['posted', 'failed'] };
@@ -152,6 +167,7 @@ export function reportTarget(job, body, at = new Date().toISOString()) {
   if (id === 'facebook_marketplace') return no('Report Facebook Marketplace with stages.', 'use-stages', 'Post stage posting, then the listing_url and stage live.', 400);
   if (!['working', 'posted', 'in_review', 'draft_ready', 'failed'].includes(state)) return no('state must be working, posted, in_review, draft_ready or failed.', 'bad-request', undefined, 400);
   if (!t.approved_at) return no(`Your person has not approved ${t.name}.`, 'needs-approval', 'Wait for the target_approved event for this exact place. Do nothing there until then.');
+  if (t.state === 'waiting') return no(`${t.name} is approved, but it isn't its turn yet.`, 'not-its-turn', 'Wait for the target_approved event for this exact place. Do nothing there until then.');
   if (!isGroup(t) && (state === 'posted' || state === 'in_review')) return no(`You can't publish on ${t.name}. You only fill in the draft.`, 'draft-only', 'Stop before any payment or submit button, then report draft_ready with stopped_at.');
   if (isGroup(t) && state === 'draft_ready') return no('A group post is posted, in review, or failed.', 'bad-request', undefined, 400);
   if (!(NEXT[t.state] || []).includes(state)) return no(`This place is already ${t.state.replace('_', ' ')}.`, 'conflict');

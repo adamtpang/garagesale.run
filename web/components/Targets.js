@@ -1,18 +1,22 @@
 'use client';
 // After the listing is approved: every other place, each with its own button. Pressing one covers that place only.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { ownerFetch } from '../lib/ownerKey';
 import { otherPrice } from '../lib/postPrice';
+import { nextGroupAt, nextWaiting } from '../lib/pacing';
 
 const BTN = 'inline-flex min-h-11 border-0 items-center justify-center rounded-full bg-brand px-5 text-sm font-medium text-white disabled:opacity-60';
 const LINK = 'inline-flex min-h-11 items-center justify-center rounded-full border border-solid border-border/70 bg-transparent px-5 text-sm font-medium text-foreground hover:bg-accent';
-const SAY = { approved: ['Approved', 'secondary'], working: ['Garry is on it', 'brand'], posted: ['Posted', 'success'], in_review: ['Waiting for a group admin', 'warn'], draft_ready: ['Draft ready for you', 'success'], failed: ['Not done', 'warn'] };
+const SAY = { waiting: ['Approved, waiting its turn', 'secondary'], approved: ['Approved', 'secondary'], working: ['Garry is on it', 'brand'], posted: ['Posted', 'success'], in_review: ['Waiting for a group admin', 'warn'], draft_ready: ['Draft ready for you', 'success'], failed: ['Not done', 'warn'] };
 const Card = ({ id, children }) => <div data-target={id} className="min-w-0 rounded-xl border border-border/60 p-4">{children}</div>;
 
 export default function Targets({ job, token, onJob }) {
   const [words, setWords] = useState({}); const [busy, setBusy] = useState(''); const [err, setErr] = useState({});
+  // 0 until the page runs in the browser, so a time is never shown in the server's time zone.
+  const [now, setNow] = useState(0);
+  useEffect(() => { const tick = () => setNow(Date.now()); tick(); const t = setInterval(tick, 15000); return () => clearInterval(t); }, []);
   const channels = [...(job.channels || [])].sort((a, b) => a.rank - b.rank); const groups = job.groups || [];
   const on = (c) => c.selected || c.state !== 'proposed';
   const groupsOn = groups.length > 0 && channels.some((c) => c.id === 'facebook_groups' && on(c));
@@ -20,10 +24,13 @@ export default function Targets({ job, token, onJob }) {
   const rest = channels.filter((c) => !on(c) && (c.mode === 'listing' ? job.marketplace_held : c.mode !== 'groups' || groups.length > 0));
   const waitingGroups = !groups.length && channels.some((c) => c.id === 'facebook_groups' && c.selected);
   const L = (job.results && job.results.listing) || {}; const price = job.approved_price ?? L.price;
-  async function go(id, text) {
+  const next = nextWaiting(groups); const dueAt = nextGroupAt(groups, next ? next.id : undefined); const soon = dueAt > now;
+  const clock = now ? new Date(dueAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  // id: the place to approve. With release, it sends out the next group already approved instead.
+  async function go(id, text, release) {
     setBusy(id); setErr({ ...err, [id]: '' });
     try {
-      const r = await ownerFetch(`/api/jobs/${job.id}/targets/${encodeURIComponent(id)}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(token ? { approve_token: token } : {}), ...(text !== undefined ? { text } : {}) }) });
+      const r = await ownerFetch(`/api/jobs/${job.id}/targets/${release ? 'next' : `${encodeURIComponent(id)}/approve`}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(token ? { approve_token: token } : {}), ...(text !== undefined ? { text } : {}) }) });
       const j = await r.json().catch(() => ({}));
       if (r.ok) onJob(j); else setErr({ ...err, [id]: j.error || 'That did not work. Try again.' });
     } catch (e) { setErr({ ...err, [id]: 'That did not work. Check your connection.' }); } finally { setBusy(''); }
@@ -50,14 +57,15 @@ export default function Targets({ job, token, onJob }) {
       {g.problem && <p className="mt-2 text-sm text-amber-400">{g.problem}</p>}
       {open && !blocked && <><label className="mt-3 grid gap-1.5 text-sm font-medium">Post for this group<Textarea rows={5} maxLength={5000} value={post} onChange={(e) => setWords({ ...words, [g.id]: e.target.value })} /></label>
         {job.approved_price !== undefined && otherPrice(post, job.approved_price) && <p className="mt-2 text-sm text-amber-400">You approved it at ${Number(price).toLocaleString()}, but this post says another price. Check it first.</p>}
-        <button type="button" className={`${BTN} mt-3`} disabled={!!busy || !post.trim()} onClick={() => go(g.id, post)}>{busy === g.id ? 'Approving...' : 'Approve & post in this group'}</button></>}
+        <button type="button" className={`${BTN} mt-3`} disabled={!!busy || !post.trim()} onClick={() => go(g.id, post)}>{busy === g.id ? 'Approving...' : soon ? 'Approve for this group' : 'Approve & post in this group'}</button></>}
+      {g.state === 'waiting' && (next && next.id === g.id ? soon ? clock && <p className="mt-2 text-sm text-muted-foreground" data-field="its-turn">Next up. It can go out at {clock}.</p> : <button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(g.id, undefined, true)}>{busy === g.id ? 'Sending...' : 'Post this one now'}</button> : <p className="mt-2 text-sm text-muted-foreground">It goes after the one before it.</p>)}
       {g.state === 'posted' && g.post_url && <a className={`${LINK} mt-3`} href={g.post_url} target="_blank" rel="noreferrer">See the post</a>}
       {problem(g.id)}
     </Card>; };
 
   if (!groupsOn && !shown.length && !rest.length && !waitingGroups) return null;
   return <section data-field="targets" className="min-w-0"><h2 className="!m-0 !text-xl !font-semibold !tracking-tight">More places to sell it</h2>
-    <p className="mt-1 text-sm text-muted-foreground">Nothing is posted or sent until you press that place's own button.</p>
+    <p className="mt-1 text-sm text-muted-foreground">Nothing is posted or sent until you press that place's own button.{groupsOn && groups.length > 1 ? ' Group posts go out one at a time, at least 30 minutes apart.' : ''}</p>
     <div className="mt-4 grid gap-3">
       {waitingGroups && <p className="text-sm text-muted-foreground" data-field="finding-groups">Garry is looking for Facebook groups that fit. They show up here.</p>}
       {groupsOn && groups.map(group)}{shown.map(place)}

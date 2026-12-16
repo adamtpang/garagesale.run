@@ -68,7 +68,11 @@ If you saw a fee on the site itself, add \`fee_usd\`, \`fee_note\` and \`fee_sou
 - \`post\`: open the group at \`payload.url\` and post exactly \`payload.text\`, with the item's photos. Then report state \`posted\` with the \`post_url\`. If an admin has to approve it first, report \`in_review\`, and \`posted\` once it is up. If your person isn't a member, report \`failed\` with \`problem\`.
 - \`fill\`: open the form at \`payload.url\`. Fill in the title, price, category, details, location, description and photos from the item. Use a VIN, mileage or other spec only if your person gave it or it is readable in a photo. Leave anything else empty, including your person's email, phone and address. **Stop before any payment, publish or final submit button.** Don't make an account, accept terms, enter a card or a phone code, get past a CAPTCHA, or open a confirmation email. If one of those comes up, that is the step where you stop. Report state \`draft_ready\` with \`stopped_at\`: the exact step, such as "Choose a package, before payment" or "Review your post, before publish", and anything left empty. Leave the page open and tell your person.
 
-If something goes wrong, report state \`failed\` with a short \`problem\`. Don't try again until they press the button again.`,
+If something goes wrong, report state \`failed\` with a short \`problem\`. Don't try again until they press the button again.
+
+**One group at a time.** The site sends you one group post, then holds the next for at least 30 minutes. A group whose \`state\` is \`waiting\` is approved but not its turn, so leave it alone. After each group post, tell your person if another is waiting and when it can go. When they say to post the next one, call \`POST /api/jobs/<id>/targets/next\`, and wait for its \`target_approved\` event. Never set a timer, never sleep, and never post in two groups in one run.
+
+**Picking up a run that died.** Look before you act. For \`target_approved\`, open that group first. If the approved text is already there, report \`posted\` with its address, or \`in_review\` if it is waiting for an admin, and report the work done. Post only if you are sure it isn't there. If you can't tell, report \`failed\` and say so. A draft to fill, or \`find_groups\`, is safe to do again.`,
 };
 
 const pretty = (v) => JSON.stringify(v, null, 2);

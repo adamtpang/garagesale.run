@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PENDING_NAME } from './store.js';
 import { otherPrice } from './postPrice.js';
-import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, readChannels, readGroups, recommendChannels, reportTarget } from './channels.js';
+import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, readChannels, readGroups, recommendChannels, releaseNext, reportTarget } from './channels.js';
+import { nextGroupAt } from './pacing.js';
 
 const AT = '2026-12-16T18:00:00.000Z';
 const truck = (more = {}) => ({ id: 'a1b2c3d4e5f6', kind: 'sell', owner: 'acct000001', stage: 'writing', location: 'Austin, TX', results: { listing: { title: '2018 Isuzu NPR box truck', price: 28000, category: 'Vehicles', description: 'Runs well.' } }, ...more });
@@ -93,6 +94,31 @@ test('a group goes approved, working, in review, posted, and needs the post addr
   assert.ok(reportTarget(j, { target: G, state: 'posted', post_url: 'https://www.facebook.com/groups/1234567890/posts/99' }).target);
   assert.equal(at(j, G).post_url, 'https://www.facebook.com/groups/1234567890/posts/99');
   assert.equal(reportTarget(j, { target: G, state: 'working' }).reason, 'conflict');
+});
+
+test('group posts go out one at a time, at least 30 minutes apart', () => {
+  const url = (x) => `https://www.facebook.com/groups/${x}`; const min = (n) => new Date(Date.parse(AT) + n * 60000).toISOString();
+  const j = ready(); j.groups = readGroups(j, [GROUP, { ...GROUP, url: url('second') }, { ...GROUP, url: url('third') }]).groups;
+  assert.equal(releaseNext(j, AT).reason, 'nothing-waiting', 'a group that is only proposed is never sent out');
+  assert.equal(approveTarget(j, G, {}, AT).event, 'target_approved');
+  const held = approveTarget(j, 'group-second', { text: 'Second' }, min(1));
+  assert.equal(held.event, null); assert.equal(held.target.state, 'waiting'); assert.equal(held.target.approved_text, 'Second');
+  approveTarget(j, 'group-third', {}, min(2));
+  for (const state of ['working', 'posted', 'failed']) assert.equal(reportTarget(j, { target: 'group-second', state, post_url: `${url('second')}/posts/1234` }).reason, 'not-its-turn');
+  assert.equal(approveTarget(j, 'group-second', {}, min(3)).reason, 'already-approved');
+  reportTarget(j, { target: G, state: 'posted', post_url: `${url('1234567890')}/posts/99` }, min(5));
+  const early = releaseNext(j, min(34)); assert.equal(early.reason, 'too-soon'); assert.equal(early.next_at, min(35));
+  const r = releaseNext(j, min(35)); assert.deepEqual(r.payload, { target: 'group-second', action: 'post', url: url('second'), text: 'Second' });
+  assert.equal(releaseNext(j, min(36)).reason, 'too-soon', 'the third waits for the second');
+  assert.equal(releaseNext(j, min(65)).target.id, 'group-third', 'a run that never reported back holds the rest up for one gap only');
+});
+
+test('pacing holds back groups only, and a retry of the same group does not wait for itself', () => {
+  const j = ready(); approveTarget(j, G, {}, AT);
+  assert.equal(approveTarget(j, 'commercial_truck_trader', {}, AT).event, 'target_approved');
+  reportTarget(j, { target: G, state: 'failed', problem: 'x' }, AT);
+  assert.equal(approveTarget(j, G, {}, AT).event, 'target_approved');
+  assert.equal(nextGroupAt([], G), 0); assert.equal(nextGroupAt(undefined), 0);
 });
 
 test('a filled draft can never be published by a bot, and must say where it stopped', () => {
