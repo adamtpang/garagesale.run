@@ -1,8 +1,9 @@
+import { describeError } from '../../../../lib/errors';
 import { verifyStripeSignature, packFromEvent, creditPack } from '../../../../lib/billing';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
-const reply = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+const reply = (data, status = 200) => new Response(JSON.stringify(describeError(data, status)), { status, headers: { 'content-type': 'application/json' } });
 
 // Stripe calls this when a payment completes. Nothing is believed unless Stripe's signature checks out.
 // A 2xx tells Stripe the event is handled. A 5xx asks it to send the event again later.

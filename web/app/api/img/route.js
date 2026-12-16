@@ -1,6 +1,7 @@
+import { describeError } from '../../../lib/errors';
+import { IMAGE_HOSTS as OK } from '../../../lib/imageHosts';
 export const dynamic = 'force-dynamic';
-const OK = [/(^|\.)fbcdn\.net$/i, /(^|\.)facebook\.com$/i, /(^|\.)ebayimg\.com$/i, /(^|\.)media-amazon\.com$/i, /(^|\.)ssl-images-amazon\.com$/i, /^recifmljuygjnq8v\.public\.blob\.vercel-storage\.com$/i];
-const no = (s = 404) => new Response('no image', { status: s, headers: { 'cache-control': 'public, max-age=300' } });
+const no = (s = 404) => new Response(JSON.stringify(describeError({ error: 'No image could be loaded from that address.', hint: 'Only photos from Facebook, eBay, Amazon and this site are loaded here.' }, s)), { status: s, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' } });
 // Pure proxy: no Blob reads or writes. The CDN caches the response for a day.
 export async function GET(req) {
   const sp = new URL(req.url).searchParams;
