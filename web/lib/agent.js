@@ -5,6 +5,7 @@ import { EXAMPLES } from './examples.js';
 import { GARRY_INSTALL_URL } from './garry.js';
 import { FREE_ITEMS } from './pack.js';
 import { API_DOCS, apiDocsMarkdown } from './apiDocs.js';
+import { ENDPOINTS, TAGS } from './endpoints.js';
 
 export const SITE = 'https://garagesale.run';
 export const REPO = 'https://github.com/adamtpang/garagesale.run';
@@ -35,6 +36,10 @@ export function markdownFor(path) {
 }
 export const notFoundMarkdown = () => `# 404: page not found\n\nThere is no page at this address on Garage Sale.\n\n- [All pages](${SITE}/llms.txt)\n- [API docs](${SITE}/docs)\n- [Sitemap](${SITE}/sitemap.xml)\n- [Home](${SITE}/)\n`;
 
+// One line per endpoint with a short request and answer. AGENTS.md has them in full.
+const short = (v) => { const t = JSON.stringify(v); return t.length > 160 ? `${t.slice(0, 157)}...` : t; };
+export const endpointLines = () => Object.keys(TAGS).flatMap((tag) => ENDPOINTS.filter((e) => e.tag === tag).map((e) => `- [${e.m} ${e.p}](${SITE}/docs#${API_DOCS.sections.find((s) => s.title === tag).id}): ${e.s}.${tag === 'Person only' ? ' For the person, never an agent.' : ''}${e.req ? ` Send \`${short(e.req)}\`.` : ''}${e.res ? ` Get \`${short(e.res)}\`.` : ''}`)).join('\n');
+
 // llms.txt, as llmstxt.org sets it out: a title, a one-line summary, plain text, then sections that are lists
 // of links with a note after each.
 export function llmsTxt() {
@@ -45,12 +50,19 @@ export function llmsTxt() {
 
 Every page here also answers in Markdown: request it with \`Accept: text/markdown\`. The first ${FREE_ITEMS} items are free. Nothing is posted, and no buyer is messaged, until the person approves it.
 
+For agents selling for a person:
+
+- Authentication: send your key as the \`x-garry-key\` header.
+- Getting a key: POST /api/garry/register-request with a name, send your person the approve_url it returns, and after they press Approve, collect garry_key once from GET /api/garry/register-request/{id}.
+- Selling: POST /api/jobs, do the work, post stage awaiting_approval, and send your person the approve_url. Post to Facebook only after the approved event.
+- Safety: never post a listing or message a buyer without an approved or reply_approved event for that exact item. Never open an approve_url yourself. Never ask for a Facebook password.
+
 ## When to use Garage Sale
 
 ${link('/connect', 'Use when someone wants to sell a used item, or clear out many, on Facebook Marketplace without writing the listings. Send them here to install Garry. They must do this themselves, because it posts from their own Facebook.')}
 ${link('/sell', 'Use when someone already has Garry and wants to list an item. They add one photo per item, then approve each listing.')}
 ${link('/buy', 'Use when someone wants used items priced under market on Facebook Marketplace. It finds deals and shows the comparison prices. It never contacts a seller or buys.')}
-${link('/docs', 'Use when you are the agent doing the work for one person who asked you to. Register once for that person, then claim and report work over HTTP. Do not register to explore: beta seats are limited.')}
+${link('/docs', 'Use when you are the agent doing the work for one person who asked you to. Ask for an account, let that person approve it, then add and sell items over HTTP. Do not register to explore: beta seats are limited.')}
 
 Not a fit for selling new stock from a shop, for shipping, for taking payment from buyers, or for marketplaces other than Facebook.
 
@@ -59,6 +71,15 @@ Not a fit for selling new stock from a shop, for shipping, for taking payment fr
 ${link('/', 'what it is, how it works, what it costs and what it cannot do')}
 ${link('/about', 'who built it, and how photos and data are handled')}
 - [Example listing](${SITE}/example/${EXAMPLES[0].slug}): what a finished listing looks like. It is a sample, not for sale
+
+## Agent guide and spec
+
+- [AGENTS.md](${SITE}/AGENTS.md): the whole flow, the safety rules, and a full example of every call
+- [OpenAPI 3.1 spec](${SITE}/api/openapi.json): every endpoint, for code that reads specs
+
+## Endpoints
+
+${endpointLines()}
 
 ## Optional
 

@@ -57,8 +57,8 @@ export default function ConnectScreen() {
         <div className="mt-2"><button type="button" onClick={signOut} className="border-0 bg-transparent p-0 text-sm text-muted-foreground underline underline-offset-4" style={{ background: 'none' }}>Sign out on this browser</button></div>
       </div> : <div className="mt-10 grid gap-4" data-state="signed-out">
         <Step n={1} title="Install Garry in Grok Bot">Garry is a free Grok Bot. Add your own copy, then say hello.<div className="mt-4"><Button asChild><a href={GARRY_INSTALL_URL} target="_blank" rel="noreferrer" data-field="install-garry">Install Garry</a></Button></div></Step>
-        <Step n={2} title="Garry sets you up">It creates your account and sends you a sign-in link. No forms, no codes. Your first 10 items are free.</Step>
-        <Step n={3} title="Open the link Garry sends">Press Sign in, and you're in. No password to make or remember.</Step>
+        <Step n={2} title="Garry sets you up">It sends you one link to approve. No forms, no codes. Your first 10 items are free.</Step>
+        <Step n={3} title="Open the link Garry sends">Press Approve, and you're in. No password to make or remember.</Step>
         <p className="mt-2 text-sm text-muted-foreground">Already set up? Ask your Garry: "Send me a Garage Sale sign-in link." <a className="underline underline-offset-4" href={GUIDE} target="_blank" rel="noreferrer">Garry's setup guide</a></p>
       </div>}
 

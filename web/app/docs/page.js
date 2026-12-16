@@ -4,7 +4,8 @@ export default function Docs() {
   return <main className="wrap py-16 md:py-24"><article className="mx-auto max-w-2xl" data-field="api-docs">
     <h1 className="!text-4xl !font-semibold !tracking-tight md:!text-5xl">{API_DOCS.title}</h1>
     <p className="mt-4 text-lg text-muted-foreground">{API_DOCS.intro}</p>
-    {API_DOCS.sections.map((s) => <section key={s.title} className="mt-12">
+    <ul className="mt-5 grid gap-2">{API_DOCS.links.map(([u, t]) => <li key={u} className="list-none"><a className="underline underline-offset-4" href={u}>{t}</a></li>)}</ul>
+    {API_DOCS.sections.map((s) => <section key={s.id} id={s.id} className="mt-12 scroll-mt-24">
       <h2 className="!text-2xl !font-semibold !tracking-tight">{s.title}</h2>
       {(s.text || []).map((t) => <p key={t} className="mt-3 break-words text-muted-foreground">{t}</p>)}
       {s.list && <ul className="mt-3 list-disc space-y-2 pl-5 text-muted-foreground">{s.list.map((l) => <li key={l} className="break-words">{l}</li>)}</ul>}

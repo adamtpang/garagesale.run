@@ -18,8 +18,12 @@ export const metadata = {
 export const viewport = { themeColor: '#000000', width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className="dark"><body className="bg-background font-sans text-foreground antialiased">
-        <Script id="posthog-fleet" strategy="afterInteractive">{`(function(){if(window.__posthogFleet)return;window.__posthogFleet=1;var s=document.createElement('script');s.async=true;s.src='https://us-assets.i.posthog.com/static/array.js';s.onload=function(){if(!window.posthog||!window.posthog.init)return;window.posthog.init('phc_FCpCP9mIsb9IcxpX0Qqi6FmJ48sVvscAYIrZmtRHIq4',{api_host:'https://us.i.posthog.com',person_profiles:'identified_only',capture_pageview:'history_change',capture_pageleave:true,autocapture:false,disable_session_recording:true,disable_surveys:true,loaded:function(p){p.register({site:location.hostname})}});};document.head.appendChild(s);})();`}</Script>
+    <html lang="en" className="dark"><head>
+      <link rel="alternate" type="text/plain" href="/llms.txt" title="Summary for language models" />
+      <link rel="alternate" type="text/markdown" href="/AGENTS.md" title="Guide for agents" />
+      <link rel="service-desc" type="application/vnd.oai.openapi+json;version=3.1" href="/api/openapi.json" title="OpenAPI spec" />
+    </head><body className="bg-background font-sans text-foreground antialiased">
+        <Script id="posthog-fleet" strategy="afterInteractive">{`(function(){if(window.__posthogFleet||/^\\/(enter|approve)\\//.test(location.pathname))return;window.__posthogFleet=1;var s=document.createElement('script');s.async=true;s.src='https://us-assets.i.posthog.com/static/array.js';s.onload=function(){if(!window.posthog||!window.posthog.init)return;window.posthog.init('phc_FCpCP9mIsb9IcxpX0Qqi6FmJ48sVvscAYIrZmtRHIq4',{api_host:'https://us.i.posthog.com',person_profiles:'identified_only',capture_pageview:'history_change',capture_pageleave:true,autocapture:false,disable_session_recording:true,disable_surveys:true,loaded:function(p){p.register({site:location.hostname})}});};document.head.appendChild(s);})();`}</Script>
       {LD.map((x) => <script key={x} type="application/ld+json" dangerouslySetInnerHTML={{ __html: x }} />)}
       <nav className="nav"><div className="wrap navin gap-2">
         <a href="/" className="brand shrink-0 whitespace-nowrap !gap-2 text-[14px] font-semibold tracking-tight sm:text-[15px]"><span className="logo !h-7 !w-7 !rounded-lg text-sm" aria-hidden="true">G</span>Garage Sale</a>
@@ -29,7 +33,7 @@ export default function RootLayout({ children }) {
       <Assistant />
       <footer className="foot !mt-32 border-t border-border/60"><div className="wrap footin text-[13px] text-muted-foreground">
         <span>Built with Grok Bot · Austin · Oct 2026</span>
-        <span className="flex gap-4"><a href="/docs" className="hover:text-foreground">API docs</a><a href="https://github.com/adamtpang/grokbothackathon" target="_blank" rel="noopener" className="hover:text-foreground">GitHub</a></span>
+        <span className="flex flex-wrap gap-x-4 gap-y-2"><a href="/docs" className="hover:text-foreground">API docs</a><a href="/AGENTS.md" className="hover:text-foreground">AGENTS.md</a><a href="/llms.txt" className="hover:text-foreground">llms.txt</a><a href="/api/openapi.json" className="hover:text-foreground">OpenAPI</a><a href="https://github.com/adamtpang/grokbothackathon" target="_blank" rel="noopener" className="hover:text-foreground">GitHub</a></span>
       </div></footer>
     </body></html>
   );

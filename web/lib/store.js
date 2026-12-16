@@ -1,6 +1,7 @@
 import { put, list, del } from '@vercel/blob';
 import crypto from 'crypto';
 import { wakeGarry } from './wake.js';
+import { describeError } from './errors.js';
 
 // Each write is a new immutable version: jobs/<id>/v-<time>-<rand>.json.
 // Reads list the prefix (strongly consistent) and fetch the newest version,
@@ -116,6 +117,12 @@ export async function getJobCached(id) {
   return job && job.archived_at ? null : job;
 }
 
+// Whether an account has any item yet.
+export async function hasJobs(owner) {
+  const { blobs } = await list({ prefix: indexPrefix(owner), limit: 1 });
+  return blobs.length > 0;
+}
+
 // ---- archive: the site owner's own items only ----
 
 // Every summary in the owner's live feed (or in the archive), however many there are.
@@ -198,9 +205,9 @@ export function markPending(job, event, payload) {
   addLog(job, 'Queued for the Grok Bot worker');
 }
 const EV = /^[a-z_]{1,30}$/;
-export async function indexPending(job, event, payload) {
+// nonce: normally new each time. A retried create passes its own, so it can't queue the work twice.
+export async function indexPending(job, event, payload, nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)) {
   if (!EV.test(event)) throw new Error('bad event');
-  const nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   await put(`pending/${job.id}__${job.kind}__${event}__${nonce}.json`, JSON.stringify({ job_id: job.id, owner: job.owner || null, kind: job.kind, event, payload: payload ?? null, at: now() }), {
     access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60,
   });
@@ -316,4 +323,4 @@ export function ownerGate(req) {
 export const workerOk = (req) => !!process.env.GST_WORKER_KEY && req.headers.get('x-worker-key') === process.env.GST_WORKER_KEY;
 
 export const json = (data, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
+  new Response(JSON.stringify(describeError(data, status)), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });

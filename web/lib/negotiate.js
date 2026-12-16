@@ -24,5 +24,5 @@ export function wantsMarkdown(accept) {
 
 // Pages about one item, one batch or one sign-in, and files. They have no Markdown version, so they are
 // served as usual rather than reported missing.
-const AS_USUAL = /^\/(job|batch|deal|enter)\/|^\/deals\/?$|\.[a-z0-9]+$/i;
+const AS_USUAL = /^\/(job|batch|deal|enter|approve)\/|^\/deals\/?$|\.[a-z0-9]+$/i;
 export const servedAsUsual = (pathname) => AS_USUAL.test(pathname);

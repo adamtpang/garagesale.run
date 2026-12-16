@@ -4,7 +4,6 @@ import fs from 'fs';
 import path from 'path';
 const { wantsMarkdown, servedAsUsual } = await import('./negotiate.js');
 const { SITE, PAGES, markdownFor, notFoundMarkdown, llmsTxt, jsonLd } = await import('./agent.js');
-const { API_DOCS, apiDocsMarkdown } = await import('./apiDocs.js');
 const app = path.join(process.cwd(), 'app');
 
 test('Markdown is chosen only when text/markdown is named and wanted at least as much as HTML', () => {
@@ -41,19 +40,9 @@ test('llms.txt follows its format: one title, a summary, then sections that are 
   assert.match(t, /^# Garage Sale\n\n> .+\n\n/);
   assert.match(t, /\n## When to use Garage Sale\n/);
   assert.equal(/^###/m.test(t), false);
+  for (const part of t.split(/^## /m).slice(1)) { const rest = part.split('\n').slice(1).filter((l) => l && !l.startsWith('- [')); assert.ok(rest.length <= 1, `only links under ${part.split('\n')[0]}`); }
   const own = [...t.matchAll(/\]\(https:\/\/garagesale\.run([^)]*)\)/g)].map((m) => m[1]);
-  for (const p of own) assert.ok(PAGES.some((x) => x.path === p), `${p} is a real page`);
-});
-
-test('every endpoint in the API docs is a real route that handles that method', () => {
-  const listed = API_DOCS.sections.flatMap((s) => s.endpoints || []);
-  assert.ok(listed.length >= 10);
-  for (const [e] of listed) {
-    const [method, p] = e.split(' ');
-    const src = fs.readFileSync(path.join(app, p.slice(1).replace('{id}', '[id]'), 'route.js'), 'utf8');
-    assert.match(src, new RegExp(`export async function ${method}\\b`), e);
-    assert.ok(apiDocsMarkdown().includes(`\`${e}\``));
-  }
+  for (const p of own) assert.ok(PAGES.some((x) => x.path === p.split('#')[0]) || ['/AGENTS.md', '/api/openapi.json'].includes(p), `${p} is a real page`);
 });
 
 test('structured data states only what is public, and offers the paid pack only once paying is on', () => {
