@@ -6,8 +6,7 @@ export const startingChoice = (channels) => (channels || []).filter((c) => c.sel
 const NEXT = {
   listing: 'Posted when you approve below.',
   groups: 'Garry suggests groups. You approve each post.',
-  fill: 'Garry fills in the form when you ask, and stops before paying.',
-  copy: 'You get a ready-made ad to paste in.',
+  fill: 'Garry fills in the form when you ask. You publish it.',
   suggest: 'A link to list it yourself.',
 };
 export default function ChannelPicker({ channels, value, onChange }) {

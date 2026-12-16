@@ -5,20 +5,14 @@
 // with reportTarget, and that refuses any target without it.
 import { isApproved } from './newJob.js';
 
-// Craigslist's terms of use (checked 2026-12-16) bar software that interacts with the site, posting included, and
-// name $1,000 for each case of handing such software out. So Garry writes the ad and the person pastes it in.
-// 'fill' would have Garry fill in the form and stop before submitting, as it does on Commercial Truck Trader.
-// Changing it also means changing the Craigslist line in agentGuide.js.
-export const CRAIGSLIST_MODE = 'copy';
-
 // mode: listing (the normal Marketplace flow), groups (each group approved on its own), fill (Garry fills in the
-// form and stops), copy (the person pastes the ad in), suggest (only a recommendation).
+// form and stops before paying or publishing), suggest (only a recommendation).
 // Fees are ones the site itself publishes, with where and when that was read. No published price means no number.
 const CHECKED = '2026-12-16';
 export const CHANNELS = {
   facebook_marketplace: { name: 'Facebook Marketplace', mode: 'listing', url: 'https://www.facebook.com/marketplace/create' },
   facebook_groups: { name: 'Facebook Groups', mode: 'groups', url: 'https://www.facebook.com/groups' },
-  craigslist: { name: 'Craigslist', mode: CRAIGSLIST_MODE, url: 'https://post.craigslist.org' },
+  craigslist: { name: 'Craigslist', mode: 'fill', url: 'https://post.craigslist.org' },
   commercial_truck_trader: { name: 'Commercial Truck Trader', mode: 'fill', paid: true, url: 'https://www.commercialtrucktrader.com/sell', fee: { usd: null, note: 'Paid packages. The price is shown before you pay.', source: 'https://www.commercialtrucktrader.com/sell', checked: CHECKED } },
   truckpaper: { name: 'TruckPaper', mode: 'suggest', paid: true, url: 'https://www.truckpaper.com/listinginput', fee: { usd: null, note: 'They quote a price when you list.', source: 'https://www.truckpaper.com/listinginput', checked: CHECKED } },
   ebay: { name: 'eBay', mode: 'suggest', paid: true, url: 'https://www.ebay.com/sl/sell', fee: { usd: null, note: 'Free to list for most sellers, then a fee when it sells.', source: 'https://www.ebay.com/sellercenter/selling/start-selling-on-ebay/seller-fees', checked: CHECKED } },
@@ -135,7 +129,7 @@ export function approveTarget(job, id, { text: words } = {}, at = new Date().toI
     delete job.marketplace_held; t.selected = true; t.chosen = true; t.approved_at = at; t.state = 'approved';
     return { target: t, event: 'approved', payload: { price: job.approved_price ?? null, pickup: job.pickup || null } };
   }
-  if (!isGroup(t) && t.mode !== 'fill') return no(`${t.name} isn't something Garry posts to.`, 'not-postable', t.mode === 'copy' ? 'Copy the ad and post it yourself.' : undefined);
+  if (!isGroup(t) && t.mode !== 'fill') return no(`${t.name} isn't something Garry posts to.`, 'not-postable');
   if (t.state !== 'proposed' && t.state !== 'failed') return no('This one is already approved.', 'already-approved');
   if (isGroup(t)) {
     if (t.sales_allowed === 'no') return no("This group doesn't allow sales posts.", 'group-rules', 'Choose another group.');

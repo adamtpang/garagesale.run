@@ -11,21 +11,15 @@ const LINK = 'inline-flex min-h-11 items-center justify-center rounded-full bord
 const SAY = { approved: ['Approved', 'secondary'], working: ['Garry is on it', 'brand'], posted: ['Posted', 'success'], in_review: ['Waiting for a group admin', 'warn'], draft_ready: ['Draft ready for you', 'success'], failed: ['Not done', 'warn'] };
 const Card = ({ id, children }) => <div data-target={id} className="min-w-0 rounded-xl border border-border/60 p-4">{children}</div>;
 
-function Copy({ label, text }) {
-  const [done, setDone] = useState(false);
-  return <button type="button" className={LINK} disabled={!text} onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 2000); } catch (e) {} }}>{done ? 'Copied' : label}</button>;
-}
-
 export default function Targets({ job, token, onJob }) {
   const [words, setWords] = useState({}); const [busy, setBusy] = useState(''); const [err, setErr] = useState({});
   const channels = [...(job.channels || [])].sort((a, b) => a.rank - b.rank); const groups = job.groups || [];
   const on = (c) => c.selected || c.state !== 'proposed';
   const groupsOn = groups.length > 0 && channels.some((c) => c.id === 'facebook_groups' && on(c));
-  const shown = channels.filter((c) => on(c) && ['fill', 'copy', 'suggest'].includes(c.mode));
+  const shown = channels.filter((c) => on(c) && ['fill', 'suggest'].includes(c.mode));
   const rest = channels.filter((c) => !on(c) && (c.mode === 'listing' ? job.marketplace_held : c.mode !== 'groups' || groups.length > 0));
   const waitingGroups = !groups.length && channels.some((c) => c.id === 'facebook_groups' && c.selected);
   const L = (job.results && job.results.listing) || {}; const price = job.approved_price ?? L.price;
-  const specs = Object.entries(L.specs && typeof L.specs === 'object' ? L.specs : {}).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('\n');
   async function go(id, text) {
     setBusy(id); setErr({ ...err, [id]: '' });
     try {
@@ -41,9 +35,8 @@ export default function Targets({ job, token, onJob }) {
     <div className="flex flex-wrap items-center gap-2"><b className="font-semibold">{c.name}</b>{chip(c)}{c.paid && <Badge variant="warn">{c.fee && c.fee.usd ? `About $${c.fee.usd}` : 'Paid'}</Badge>}</div>
     <p className="mt-1 text-sm text-muted-foreground">{c.reason}{c.paid && c.fee && c.fee.note ? ` ${c.fee.note}` : ''}</p>
     {c.mode === 'listing' && <button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Approving...' : 'Approve & post to Marketplace'}</button>}
-    {c.mode === 'fill' && (c.state === 'proposed' || c.state === 'failed') && <>{c.problem && <p className="mt-2 text-sm text-amber-400">{c.problem}</p>}<button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Asking...' : c.state === 'failed' ? 'Try filling it again' : 'Fill draft'}</button><p className="mt-2 text-xs text-muted-foreground">Garry fills in the form and stops. You review it, pay if you want to, and publish.</p></>}
+    {c.mode === 'fill' && (c.state === 'proposed' || c.state === 'failed') && <>{c.problem && <p className="mt-2 text-sm text-amber-400">{c.problem}</p>}<button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Asking...' : c.state === 'failed' ? 'Try filling it again' : 'Fill draft'}</button><p className="mt-2 text-xs text-muted-foreground">Garry fills in the form and stops. You review it, pay any fee, and publish.</p></>}
     {c.mode === 'fill' && c.state === 'draft_ready' && <p className="mt-3 text-sm" data-field="stopped-at">Stopped at: <b>{c.stopped_at}</b>. Open Garry's browser to review it, pay if needed, and publish it yourself.</p>}
-    {c.mode === 'copy' && <div className="mt-3 flex flex-wrap gap-2"><Copy label="Copy title" text={String(L.title || '')} /><Copy label="Copy ad" text={[L.description, specs, price !== undefined && price !== null ? `Price: $${Number(price).toLocaleString()}` : ''].filter(Boolean).join('\n\n')} /><a className={LINK} href="https://post.craigslist.org" target="_blank" rel="noreferrer">Open Craigslist</a></div>}
     {c.mode === 'suggest' && <a className={`${LINK} mt-3`} href={{ ebay: 'https://www.ebay.com/sl/sell', truckpaper: 'https://www.truckpaper.com/listinginput' }[c.id]} target="_blank" rel="noreferrer">Open {c.name}</a>}
     {problem(c.id)}
   </Card>;

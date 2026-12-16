@@ -105,6 +105,16 @@ test('a filled draft can never be published by a bot, and must say where it stop
   assert.equal(reportTarget(j, { target: id, state: 'posted' }).reason, 'draft-only', 'not even after the draft is ready');
 });
 
+test('Craigslist is filled in only after its own button, and can never be published by Garry', () => {
+  const j = ready(); const id = 'craigslist';
+  assert.equal(reportTarget(j, { target: id, state: 'draft_ready', stopped_at: 'Review' }).reason, 'needs-approval');
+  assert.deepEqual(approveTarget(j, id, {}, AT).payload, { target: id, action: 'fill', url: 'https://post.craigslist.org' });
+  assert.equal(reportTarget(j, { target: id, state: 'posted' }).reason, 'draft-only');
+  assert.equal(reportTarget(j, { target: id, state: 'draft_ready' }).status, 400, 'it must say where it stopped');
+  assert.equal(reportTarget(j, { target: id, state: 'draft_ready', stopped_at: 'Review your post, before publish' }).target.state, 'draft_ready');
+  assert.equal(at(j, 'commercial_truck_trader').state, 'proposed', 'one press covers one place');
+});
+
 test('a failed place needs a new press before anything else happens there', () => {
   const j = ready(); approveTarget(j, G, {}, AT);
   reportTarget(j, { target: G, state: 'failed', problem: 'Not a member' });
@@ -113,11 +123,11 @@ test('a failed place needs a new press before anything else happens there', () =
   assert.equal(at(j, G).problem, undefined);
 });
 
-test('the listing comes first, group rules hold, and copy or suggestion places have no bot work', () => {
+test('the listing comes first, group rules hold, and suggestion places have no bot work', () => {
   assert.equal(approveTarget(ready({ stage: 'awaiting_approval', approved_at: undefined }), G).reason, 'approve-item-first');
   const j = ready(); j.groups = readGroups({ ...j, groups: [] }, [{ ...GROUP, sales_allowed: 'no' }]).groups;
   assert.equal(approveTarget(j, G).reason, 'group-rules');
-  for (const id of ['craigslist', 'truckpaper']) assert.equal(approveTarget(j, id).reason, 'not-postable');
+  for (const id of ['truckpaper', 'ebay']) assert.equal(approveTarget({ ...j, channels: [...j.channels, { id: 'ebay', name: 'eBay', mode: 'suggest', state: 'proposed' }] }, id).reason, 'not-postable');
   assert.equal(approveTarget(j, 'nope').status, 404);
 });
 

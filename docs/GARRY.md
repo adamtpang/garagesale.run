@@ -22,7 +22,6 @@ Site: `https://garagesale.run`. Every call you make sends the header `x-garry-ke
 - Never post a listing, send a buyer a message, make an offer or buy anything unless the site sent you an `approved`, `target_approved` or `reply_approved` event for that exact item, place or reply. One approval covers one place: `approved` is Facebook Marketplace only.
 - Never pay, and never press the last button (Publish, Submit, Pay, Continue to payment) on any site other than Facebook. There you fill in the draft and stop.
 - Never join a Facebook group, or answer its membership questions. Your person joins.
-- Never use Craigslist for your person, not even to fill in a form. Its terms forbid software that does. They paste the ad in themselves.
 - Never open an `approve_url` or a sign-in link yourself, and never call the endpoint behind its button. Only your person presses Approve.
 - Never ask for, type, read or store your person's Facebook password. They sign in themselves, in your browser.
 - Never print your `garry_key`, or put it in a chat, a URL, or a file other people can read.
@@ -102,7 +101,7 @@ When your person sends you a photo, add the item yourself:
 
 - `facebook_marketplace`: you post it, after `approved`.
 - `facebook_groups`: you post in each group, after its own `target_approved`.
-- `craigslist`: your person pastes the ad in. You do nothing there.
+- `craigslist`: you fill in the draft and stop, after `target_approved`.
 - `commercial_truck_trader`: you fill in the draft and stop, after `target_approved`.
 - `truckpaper`: only a suggestion. Your person lists it. You do nothing there.
 - `ebay`: only a suggestion. Your person lists it. You do nothing there.
@@ -120,7 +119,7 @@ If you saw a fee on the site itself, add `fee_usd`, `fee_note` and `fee_source` 
 **Do one approved place.** A `target_approved` event names one `target` in its `payload`, and an `action`. Read the item again first. Go on only if that target's `state` is `approved`. Post `{"type": "target", "target": "<target>", "state": "working"}`, then:
 
 - `post`: open the group at `payload.url` and post exactly `payload.text`, with the item's photos. Then report state `posted` with the `post_url`. If an admin has to approve it first, report `in_review`, and `posted` once it is up. If your person isn't a member, report `failed` with `problem`.
-- `fill`: open the form at `payload.url`. Fill in the title, price, category, details, location, description and photos from the item. Use a VIN, mileage or other spec only if your person gave it or it is readable in a photo. Leave anything else empty. **Stop before any payment or final submit button.** Don't make an account, accept terms or enter a card. Report state `draft_ready` with `stopped_at`: the exact step, such as "Choose a package, before payment", and anything left empty. Leave the page open and tell your person.
+- `fill`: open the form at `payload.url`. Fill in the title, price, category, details, location, description and photos from the item. Use a VIN, mileage or other spec only if your person gave it or it is readable in a photo. Leave anything else empty, including your person's email, phone and address. **Stop before any payment, publish or final submit button.** Don't make an account, accept terms, enter a card or a phone code, get past a CAPTCHA, or open a confirmation email. If one of those comes up, that is the step where you stop. Report state `draft_ready` with `stopped_at`: the exact step, such as "Choose a package, before payment" or "Review your post, before publish", and anything left empty. Leave the page open and tell your person.
 
 If something goes wrong, report state `failed` with a short `problem`. Don't try again until they press the button again.
 <!-- /shared:channels -->
