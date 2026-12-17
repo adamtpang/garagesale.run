@@ -1,9 +1,13 @@
 import { botPrincipal, canWork, sha } from '../../../../../lib/accounts';
-import { getJob, saveJob, addLog, json, redoing } from '../../../../../lib/store';
+import { getJob, queueAll, addLog, json, redoing } from '../../../../../lib/store';
 import { isApproved, skipsApproval, undoesApproval } from '../../../../../lib/newJob';
 import { findTarget, followStage, marketplaceStop, placesToAvoid, readChannels, recommendChannels, recost, reportTarget } from '../../../../../lib/channels';
 import { historyReady, noteOutcome, notePace, saveReports } from '../../../../../lib/groupStore';
 import { MAX_GROUPS, readBrief, readSlate } from '../../../../../lib/slate';
+import { markSold, nameOf, recordListing, rowsOf, syncListings, takeDowns } from '../../../../../lib/channelListings';
+import { isUp } from '../../../../../lib/platforms';
+import { replySent, takeInquiry } from '../../../../../lib/inbox';
+import { notePlace, offerUpUsed, placeHistory, saveSnapshot } from '../../../../../lib/listingStore';
 import { approveLink, originOf } from '../../../../../lib/tokens';
 export const dynamic = 'force-dynamic';
 
@@ -19,10 +23,11 @@ export const POST = redoing(async (req, { params }) => {
   if (moving && skipsApproval(job, moving)) return json({ error: `This item can't move to ${moving} before your person approves it.`, reason: 'needs-approval', ...(job.stage === 'awaiting_approval' ? approveLink(job, originOf(req)) : {}) }, 409);
   if (moving && undoesApproval(job, moving)) return json({ error: 'This item is already approved.', reason: 'already-approved', hint: 'Go on with the approved event. To change the item, ask your person.' }, 409);
   // Saying where the listing is live counts as moving to live.
-  const held = marketplaceStop(job, moving || (body.type === 'result' && body.listing_url ? 'live' : ''));
+  const held = marketplaceStop(job, moving || ((body.type === 'result' && body.listing_url) || (body.type === 'channel_listing' && body.status === 'live' && body.platform === 'facebook_marketplace' && !job.listing_url) ? 'live' : ''));
   if (held) return json({ error: held.error, reason: held.reason, hint: held.hint }, held.status);
   if (body.type === 'result' && body.listing_url && skipsApproval(job, 'live')) return json({ error: "This item can't have a listing_url before your person approves it.", reason: 'needs-approval' }, 409);
-  let outcome = null; let wentOut = false;
+  let outcome = null; let wentOut = false; let work = []; let buyer = null; let soldOn = null; let answerWith = {};
+  syncListings(job); const wereUp = new Set(rowsOf(job).filter(isUp).map((r) => r.id));
   if (body.type === 'log') {
     if (body.stage) job.stage = String(body.stage);
     addLog(job, body.message ?? '', body.stage || job.stage, 'worker');
@@ -37,7 +42,8 @@ export const POST = redoing(async (req, { params }) => {
     addLog(job, `Result: ${Object.keys(fields).join(', ') || 'empty'}`, job.stage, 'worker');
   } else if (body.type === 'brief' || body.type === 'channels') {
     if (job.kind !== 'sell') return json({ error: 'Only sell jobs have places to sell.' }, 400);
-    const read = body.type === 'channels' ? readChannels(job, body.channels) : readBrief(job, body.brief);
+    if (body.type === 'channels') job.offerup_used = await offerUpUsed(job);
+    const read = body.type === 'channels' ? readChannels(job, body.channels, await placeHistory(job.owner)) : readBrief(job, body.brief);
     if (read.error) return json({ error: read.error, hint: read.hint }, 400);
     job[body.type] = read[body.type];
     addLog(job, body.type === 'channels' ? `Best places to sell it: ${job.channels.map((c) => c.name).join(', ')}` : `Who would buy it: ${job.brief.buyer_personas.map((p) => p.who).join(', ')}`, job.stage, 'worker');
@@ -71,43 +77,52 @@ export const POST = redoing(async (req, { params }) => {
     if (!body.message) return json({ error: 'message required' }, 400);
     job.question = { message: String(body.message).slice(0, 500), field: body.field ? String(body.field).slice(0, 60) : '', ts: new Date().toISOString() };
     addLog(job, `Question for seller: ${job.question.message}`, job.stage, 'worker');
+  } else if (body.type === 'channel_listing') {
+    if (job.kind !== 'sell') return json({ error: 'Only sell jobs have listings.' }, 400);
+    const did = recordListing(job, body);
+    if (did.error) return json({ error: did.error, reason: did.reason, hint: did.hint }, did.status);
+    const r = did.row;
+    if (did.sold && !job.sold) {
+      work = markSold(job, { from: r.target, on: r.id, by: 'garry' });
+      soldOn = r; if (r.platform === 'facebook_group') outcome = [r.target, { sale: job.id }];
+      addLog(job, `${nameOf(r)} shows it sold`, job.stage, 'worker');
+    } else addLog(job, r.sync_error ? `${nameOf(r)}: ${r.sync_error}` : did.looked ? `Checked ${nameOf(r)}` : `${nameOf(r)}: ${r.status.replace('_', ' ')}`, job.stage, 'worker');
+    // Kept before the item is saved, so last_synced_at never claims a look that left no record.
+    if (did.looked) { try { await saveSnapshot(job, r); } catch (e) { return json({ error: 'Could not save what you saw just now.' }, 503); } }
+    answerWith = { channel_listing: r };
   } else if (body.type === 'inquiry') {
-    if (!body.id) return json({ error: 'id required' }, 400);
-    job.inquiries = job.inquiries || [];
-    const iid = String(body.id).slice(0, 60);
-    const ex = job.inquiries.find((q) => q.id === iid);
-    const rec = { id: iid, buyer_name: String(body.buyer_name || 'Buyer').slice(0, 80), message: String(body.message || '').slice(0, 2000), draft_reply: String(body.draft_reply || '').slice(0, 2000), status: body.status === 'new' ? 'new' : 'drafted', ts: new Date().toISOString() };
+    const got = takeInquiry(job, body);
+    if (got.error) return json({ error: got.error, reason: got.reason, hint: got.hint }, got.status);
+    const q = got.inquiry; const ref = sha(`${job.id}:${q.id}`).slice(0, 16);
+    buyer = q;
     // Which group the buyer came from, when the bot knows. Only a group this item was posted in counts.
-    const from = body.group ? findTarget(job, String(body.group)) : null;
-    if (from && from.id.startsWith('group-') && from.post_url) rec.group = from.id;
-    if (body.intent) rec.intent = String(body.intent).slice(0, 80);
-    if (body.offer_price !== undefined && body.offer_price !== null && body.offer_price !== '' && isFinite(Number(body.offer_price))) rec.offer_price = Number(body.offer_price);
-    if (body.pickup_time) rec.pickup_time = String(body.pickup_time).slice(0, 120);
-    if (body.pickup_place) rec.pickup_place = String(body.pickup_place).slice(0, 160);
-    if (body.deal_stage) rec.deal_stage = String(body.deal_stage).slice(0, 40);
-    if (ex) Object.assign(ex, rec); else job.inquiries.push(rec);
-    const group = (ex || rec).group; const ref = sha(`${job.id}:${iid}`).slice(0, 16);
-    if (group) outcome = [group, { message: ref, offer: (ex || rec).offer_price !== undefined ? ref : undefined }];
-    addLog(job, `Buyer message from ${rec.buyer_name}${rec.status === 'new' ? '' : '; reply drafted'}`, job.stage, 'worker');
+    if (q.group) outcome = [q.group, { message: ref, offer: q.offer_price !== undefined ? ref : undefined }];
+    if (got.news) addLog(job, `Buyer ${q.kind || 'message'} from ${q.buyer_name}${q.status === 'new' ? '' : '; reply drafted'}`, job.stage, 'worker');
+    answerWith = { inquiry: q };
   } else if (body.type === 'inquiry_sent') {
-    const q = (job.inquiries || []).find((x) => x.id === String(body.id));
+    const q = replySent(job, body.id);
     if (!q) return json({ error: 'unknown inquiry' }, 404);
-    q.status = 'sent'; q.sent_at = new Date().toISOString();
     addLog(job, `Reply sent to ${q.buyer_name}`, job.stage, 'worker');
   } else {
     return json({ error: 'unknown type' }, 400);
   }
-  if (moving === 'awaiting_approval' && job.kind === 'sell' && !job.channels) job.channels = recommendChannels(job);
+  if (moving === 'awaiting_approval' && job.kind === 'sell' && !job.channels) { job.offerup_used = await offerUpUsed(job); job.channels = recommendChannels(job, await placeHistory(job.owner)); }
   // Worked out again each time, since the title, the price and the brief can change.
   if (job.channels) { recost(job); job.avoid = placesToAvoid(job); }
   followStage(job);
-  await saveJob(job);
+  syncListings(job);
+  // A post that was already on its way when the item sold still has to come down.
+  work = [...work, ...takeDowns(job)];
+  await queueAll(job, work);
   // The report is saved, so a fault here must not make Garry report it again.
   if (wentOut) { try { await notePace(job); } catch (e) { console.error('pace not saved', e && e.message); } }
   if (outcome) await noteOutcome(job, ...outcome);
+  for (const r of rowsOf(job)) if (isUp(r) && !wereUp.has(r.id)) await notePlace(job, r.platform, { listed: true });
+  if (soldOn) await notePlace(job, soldOn.platform, { sale: true });
+  if (buyer && buyer.platform) await notePlace(job, buyer.platform, { buyer: buyer.id, offer: buyer.offer_price !== undefined ? buyer.id : undefined });
   // The draft is ready: hand back the link to send the person. It is made here, never stored with the item.
   if (moving === 'awaiting_approval' && job.kind === 'sell') return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person. Do not post until you get the approved event.' });
   // Groups found after the listing was approved: a link to the slate, for the person.
   if (body.type === 'groups' && isApproved(job) && job.groups.length) return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person so they can tick the groups they want. Post in none of them until you get a target_approved event.' });
-  return json(job);
+  return json({ ...job, ...answerWith });
 });

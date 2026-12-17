@@ -6,7 +6,9 @@ import Photo, { prox } from '../../../components/Photo';
 import { ownerFetch } from '../../../lib/ownerKey';
 import BuyItems from '../../../components/BuyItems';
 import ChannelPicker, { startingChoice } from '../../../components/ChannelPicker';
+import Listings from '../../../components/Listings';
 import Targets from '../../../components/Targets';
+import { platformName, wasUp } from '../../../lib/platforms';
 
 const STAGES = {
   sell: ['received', 'identifying', 'researching', 'writing', 'awaiting_approval', 'approved', 'posting', 'live'],
@@ -93,13 +95,13 @@ function Price({ p }) {
   </div>;
 }
 
-function Listing({ l, img }) {
+function Listing({ l, img, place }) {
   const tags = Array.isArray(l.tags) ? l.tags : typeof l.tags === 'string' ? l.tags.split(',') : [];
   return <div className="mp">
     {img && <img src={prox(img)} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
     <div className="bd">
       <h2>{l.title}</h2><div className="mpp">{money(l.price)}</div>
-      <div className="sm">Listed just now in Austin, TX</div>
+      {place && <div className="sm">{place}</div>}
       <h5>Details</h5>
       <div className="det">{l.condition && <><span>Condition</span><span>{l.condition}</span></>}{l.category && <><span>Category</span><span>{l.category}</span></>}</div>
       {l.description && <p className="desc">{l.description}</p>}
@@ -233,24 +235,25 @@ export default function JobPage({ params }) {
             <button className="pill blue big" onClick={approve} disabled={approving || (!!job.channels && !picked.length)}>{approving ? 'Approving...' : toMarketplace ? 'Approve & post' : 'Approve listing'}</button>
           </div>
         </div>}
-        {listingUrl && <div className="panel livep o0">
+        {listingUrl && !job.sold && <div className="panel livep o0">
           {job.stage === 'live' && <div className="confetti" aria-hidden="true">{Array.from({ length: 60 }, (_, i) => <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 12) * 0.06}s`, background: ['#1877f2', '#30d158', '#ffd60a', '#ff375f', '#ffffff', '#bf5af2'][i % 6], transform: `rotate(${i * 29}deg)` }} />)}</div>}
           <h3 style={{ justifyContent: 'center', fontSize: 26 }}>🎉 It's live on Marketplace</h3>
           <a className="pill blue big" href={listingUrl} target="_blank" rel="noopener">Open the real listing</a>
           <img src={`https://api.qrserver.com/v1/create-qr-code/?size=440x440&margin=0&data=${encodeURIComponent(listingUrl)}`} alt="QR code to the listing" />
           <p className="small muted" style={{ wordBreak: 'break-all' }}>{listingUrl}</p>
         </div>}
+        {job.kind === 'sell' && (job.channel_listings || []).some(wasUp) && <div className="panel o0"><Listings job={job} onJob={setJob} /></div>}
         {job.kind === 'sell' && job.channels && (job.approved_at || ['approved', 'posting', 'live'].includes(job.stage)) && <div className="panel o0b"><Targets job={job} onJob={setJob} /></div>}
         {inqs.length > 0 && <div className="panel o0b"><h3>Buyer messages <span>{inqs.length}</span></h3>
           <div className="inqs">{inqs.map((q) => <div key={q.id} className="inq">
-            <div className="inqh"><b>{q.buyer_name}</b><span className={'ist ' + q.status}>{q.status}</span></div>
+            <div className="inqh"><b>{q.buyer_name}{q.platform ? <span className="small muted"> on {platformName(q.platform)}</span> : null}</b><span className={'ist ' + q.status}>{q.status}</span></div>
             <div className="bmsg">{q.message}</div>
             {q.status === 'drafted' ? <>
               <textarea className="field ta" rows={3} value={drafts[q.id] ?? q.draft_reply} onChange={(e) => setDrafts({ ...drafts, [q.id]: e.target.value })} aria-label="Reply" />
               <button className="pill blue sm" onClick={() => sendReply(q)} disabled={sending === q.id}>{sending === q.id ? 'Sending...' : 'Send reply'}</button>
             </> : <div className="rmsg">{q.approved_text || q.draft_reply}</div>}
           </div>)}</div></div>}
-        {R.listing && <div className="panel o3"><h3>Listing</h3><Listing l={R.listing} img={job.image_url} /></div>}
+        {R.listing && <div className="panel o3"><h3>Listing</h3><Listing l={R.listing} img={job.image_url} place={job.location} /></div>}
         {job.kind === 'buy' && <div className="panel o2"><h3>Deals {deals.length > 0 && <span>{deals.length}</span>}</h3>
           {deals.length === 0 ? <p className="muted">{job.stage === 'done' ? 'No profitable flips at current asking prices. The scout keeps looking every 30 minutes.' : 'Scouting. Deals show up here.'}</p> :
             <div className="dgrid">{deals.map((d, k) => <DealCard key={k} d={d} example={!!job.test} />)}</div>}

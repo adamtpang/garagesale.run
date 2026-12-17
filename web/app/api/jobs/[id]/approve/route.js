@@ -4,6 +4,7 @@ import { choose, followStage, recost } from '../../../../../lib/channels';
 import { getJob, addLog, queueAll, json, redoing } from '../../../../../lib/store';
 import { takeItem } from '../../../../../lib/items';
 import { settlePrice, slatePrice } from '../../../../../lib/slate';
+import { offerUpUsed } from '../../../../../lib/listingStore';
 import { readEdits } from '../../../../../lib/newJob';
 export const dynamic = 'force-dynamic';
 
@@ -38,6 +39,7 @@ export const POST = redoing(async (req, { params }) => {
     if (job.results && job.results.listing) job.results.listing.price = price;
   }
   settlePrice(job, priceBefore);
+  if (job.channels) job.offerup_used = await offerUpUsed(job);
   recost(job);
   const pk = body && body.pickup;
   if (pk && (pk.spot || pk.times)) job.pickup = { spot: String(pk.spot || '').slice(0, 200), times: String(pk.times || '').slice(0, 200) };

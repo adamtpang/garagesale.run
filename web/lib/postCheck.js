@@ -23,10 +23,15 @@ export function sameOpening(a, b) {
   return both / (x.size + y.size - both) >= 0.7;
 }
 
+const EMAIL = '[^\\s@]+@[^\\s@]+\\.[a-z]{2,}';
+const PHONE = '(?<!\\d)(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)[ .-]?\\d{3}[ .-]?\\d{4}|\\d{3}[ .-]\\d{3}[ .-]?\\d{4}|\\d{6}-\\d{4}|\\d{10})(?!\\d)';
+// What a buyer wrote, without their email or phone number. Anyone with an item's id can read it here, and the person
+// still sees the whole message where it was sent.
+export const hideContact = (s) => String(s || '').replace(new RegExp(EMAIL, 'gi'), '[email hidden]').replace(new RegExp(PHONE, 'g'), '[phone number hidden]');
 export function contactIn(post) {
   const s = String(post || '');
-  if (/[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(s)) return 'an email address';
-  if (/(?<!\d)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|\d{3}[ .-]\d{3}[ .-]?\d{4}|\d{6}-\d{4}|\d{10})(?!\d)/.test(s)) return 'a phone number';
+  if (new RegExp(EMAIL, 'i').test(s)) return 'an email address';
+  if (new RegExp(PHONE).test(s)) return 'a phone number';
   if (/\b\d{1,5}\s+(?:[NSEW]\.?\s+)?[A-Z][\w.]*(?:\s+[A-Z][\w.]*)?\s+(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Circle)\b/.test(s)) return 'a street address';
   return null;
 }

@@ -12,7 +12,7 @@ import { derive } from './tokens.js';
 const FACTS = 'group-facts/';
 export const historyReady = () => !!sessionSecret();
 // account: an account id, or null for the site owner.
-const historyFolder = (account) => `group-history/${derive('group-history', account || 'owner', 32)}/`;
+export const historyFolder = (account, kind = 'group-history') => `${kind}/${derive(kind, account || 'owner', 32)}/`;
 
 export async function findGroups(account, { q, area, limit }) {
   const [facts, histories] = await Promise.all([listNewest(FACTS), listNewest(historyFolder(account))]);

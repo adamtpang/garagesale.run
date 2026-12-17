@@ -17,6 +17,8 @@ export const POST = redoing(async (req, { params }) => {
   if (!text) return json({ error: 'text required' }, 400);
   q.approved_text = text; q.status = 'sending'; q.approved_at = new Date().toISOString();
   addLog(job, `Seller approved reply to ${q.buyer_name}`);
-  await queue(job, 'reply_approved', { inquiry_id: q.id, text });
+  // Where the conversation is, so Garry answers it there and nowhere else.
+  const row = (job.channel_listings || []).find((r) => r.id === q.channel_listing_id);
+  await queue(job, 'reply_approved', { inquiry_id: q.id, text, kind: q.kind || 'message', platform: q.platform || null, channel_listing_id: q.channel_listing_id || null, listing_url: row ? row.listing_url : null, external_thread_id: q.external_thread_id || null });
   return json(job);
 });

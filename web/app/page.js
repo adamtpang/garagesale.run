@@ -230,7 +230,7 @@ export default function Home({ mode: initMode }) {
         </div>
         <div className="mt-8 flex justify-center"><Button asChild size="lg" variant="brand"><a href={GARRY_INSTALL_URL} target="_blank" rel="noreferrer" data-field="install-garry-how">Install Garry</a></Button></div>
         <Card className="mt-8 flex items-center gap-4 border-border/60 p-6" data-field="coming-soon">
-          <Badge variant="secondary">Coming soon</Badge><div><div className="text-lg font-semibold">See what's working</div><p className="text-sm text-muted-foreground">Views and conversations for each listing, and price changes Garry suggests from that activity. Not built yet.</p></div>
+          <Badge variant="secondary">Coming soon</Badge><div><div className="text-lg font-semibold">Price suggestions</div><p className="text-sm text-muted-foreground">Price changes Garry suggests from each listing's views and messages. Not built yet.</p></div>
         </Card>
         <Card className="mt-4 flex items-center gap-4 border-border/60 p-6">
           <Badge variant="brand">Buy</Badge><div><div className="text-lg font-semibold">Scouts find deals</div><p className="text-sm text-muted-foreground">Cheap finds near you.</p></div>
