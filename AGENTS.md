@@ -9,3 +9,4 @@ Read [`CLAUDE.md`](CLAUDE.md), then the context set, before changing how an item
 - [`docs/context/README.md`](docs/context/README.md)
 - [`docs/context/fb-groups-agent.md`](docs/context/fb-groups-agent.md)
 - [`docs/context/marketplace-routing.md`](docs/context/marketplace-routing.md)
+- [`docs/context/channel-sync-and-inbox.md`](docs/context/channel-sync-and-inbox.md)

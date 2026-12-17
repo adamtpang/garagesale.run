@@ -1,6 +1,6 @@
 # Free-first multi-marketplace routing
 
-Garry lists an item on Facebook Marketplace today, and only after the person approves that listing. This file is the order a later change uses when it offers more places. The group slate is specified in [fb-groups-agent.md](fb-groups-agent.md). Both read `results.item_brief`.
+Garry lists an item on Facebook Marketplace today, and only after the person approves that listing. This file is the order a later change uses when it offers more places. The group slate is specified in [fb-groups-agent.md](fb-groups-agent.md). After a row is actually live, [channel-sync-and-inbox.md](channel-sync-and-inbox.md) is the tracker, the check-in, the inbox, and the sold sync. All three read `results.item_brief`. Platform strings here match `channel_listings[].platform`.
 
 Post the order as a `channels` result during `researching` or `writing`. The page shows it. Nothing in the list is contacted, posted, or paid for until the person confirms that one channel. Marketplace keeps using the existing `approved` event. Every other channel needs its own person-only confirm, the same shape as `group_approved`.
 
@@ -32,14 +32,18 @@ The $10 / 100 items pack in `web/lib/pack.js` is Garage Sale's own charge. It is
 
 `ship_class: local_only`, category like a box truck, trailer, or other vehicle the seller will not ship.
 
-Offer in this order:
+This is the free truck lineup. A row is `free` or `free_to_list` only while the condition in the fee column is true. When the condition fails, that row moves to the paid band or drops off. Garry still does not pay.
 
-| Rank | Channel | Fee |
+| Rank | Channel id | Fee |
 | --- | --- | --- |
-| 1 | Facebook Marketplace | `free`. This is the live path. `approved` posts it |
-| 2 | Facebook Groups from the slate | `free`. One group per `group_approved` |
-| 3 | OfferUp | `free` to list |
-| 4 | Nextdoor | `free` to list |
+| 1 | `facebook_marketplace` | `$0`. This is the live path. `approved` posts it |
+| 2 | `facebook_group` | `$0`. One group per `group_approved`. Each group is its own `channel_listings` row |
+| 3 | `offerup` | `$0` for 1 Cars & Trucks listing in the current calendar month on this account. Count rows with `platform: "offerup"`, a vehicle `item_brief`, and `posted_at` in that month, status other than `draft`. A second vehicle that month is not offered as free. Do not invent OfferUp's price for it |
+| 4 | `nextdoor` | `$0` in For Sale & Free. A promoted Nextdoor placement is a separate paid confirm |
+| 5 | `privateauto` | `$0` to list, and the listing feeds AutoTempest. `free_to_list`: `$75` only if the sale closes through PrivateAuto Secure Checkout. Garry does not start Secure Checkout |
+| 6 | `ebay` with `target_id: "motors"` | `$0` only while all three are true: the clock is before 1:59 AM America/Chicago on 1 January 2027, the job has at least 20 photos, and the vehicle is eligible for eBay Cars & Trucks. Otherwise the listing fee is `$79` and the row is `paid` |
+
+`MAX_IMAGES` in [`web/lib/newJob.js`](../../web/lib/newJob.js) is 10. A job cannot store 20 photos until that cap is raised. Until then the eBay Motors row stays `paid` at `$79`, and `why` says the $0 promo needs 20 photos. Do not label it free on a 10-photo item. After 1:59 AM CT on 1 January 2027 the promo is over. The row is `$79` even when 20 photos exist. Re-read eBay's fee page before quoting `$79` past that date. If the page disagrees, the page wins, and this table gets a docs change.
 
 Then, paid, never purchased by Garry, each with its own confirm:
 
@@ -48,9 +52,9 @@ Then, paid, never purchased by Garry, each with its own confirm:
 | Craigslist | `$5 per post` |
 | Commercial Truck Trader | `paid`. Use the price on their pricing page if you opened it, otherwise `Paid. Amount not checked.` |
 | TruckPaper | same as Commercial Truck Trader |
-| eBay Motors | `paid`. Listing and promo fees. Do not treat this as the $0 consumer eBay flow used for small parts |
+| eBay Motors, when rank 6's $0 conditions are not met | `$79`, or the live fee if you opened eBay's price page after the promo |
 
-Local groups for this class follow ring 3 in the groups spec: radius from `pickup_zip` or `area`, not a national search alone.
+Local groups for this class follow ring 3 in the groups spec: radius from `pickup_zip` or `area`, not a national search alone. The parts table below does not use PrivateAuto, Nextdoor For Sale, or the eBay Motors promo. Those are vehicle channels. A shippable part on ebay.com stays `platform: "ebay"`, `target_id: "core"`.
 
 ## Shippable OEM parts
 
@@ -65,7 +69,7 @@ Offer the free rows in this order, once per SKU:
 | Rank | Channel | Fee |
 | --- | --- | --- |
 | 1 | Facebook Marketplace | `free`. One listing per SKU, same `approved` flow as any other item. A second SKU is a second job, and it counts as its own item when approved |
-| 2 | eBay, multi-quantity, one listing per SKU | `free_to_list`. Say that a final value fee applies if it sells. Do not invent the percent |
+| 2 | `ebay`, `target_id: "core"`, multi-quantity, one listing per SKU | `free_to_list`. Say that a final value fee applies if it sells. Do not invent the percent. This is not the eBay Motors vehicle promo |
 | 3 | Niche Facebook Groups from the slate (solar installers, electricians, off-grid) | `free` |
 | 4 | OfferUp | `free` to list |
 | 5 | Niche classifieds that allow for-sale posts | `free`, and only after the rules were read this time |
@@ -98,14 +102,14 @@ A ban is the same gate as a Facebook Group: no draft, directory row kept, `rejec
 
 ## What the result looks like
 
-The ranks below follow the heavy-local table: Marketplace first, Craigslist as the first paid row after the four free ones. A parts item uses the shippable table instead, and its Craigslist row names section `materials` or `business`.
+The ranks below follow the heavy-local table: Marketplace first, Craigslist as the first always-paid row after the six free truck rows. A parts item uses the shippable table instead, and its Craigslist row names section `materials` or `business`. `id` is the `platform` string. eBay Motors adds `"target_id": "motors"` on the `channel_listings` row, not in this id.
 
 ```json
 {
   "type": "result",
   "channels": [
     {
-      "id": "fb_marketplace",
+      "id": "facebook_marketplace",
       "name": "Facebook Marketplace",
       "rank": 1,
       "fee_status": "free",
@@ -117,18 +121,18 @@ The ranks below follow the heavy-local table: Marketplace first, Craigslist as t
     {
       "id": "craigslist",
       "name": "Craigslist",
-      "rank": 5,
+      "rank": 7,
       "fee_status": "paid",
       "fee_note": "$5 per post",
       "action": "draft",
       "for_sale_allowed": true,
-      "why": "Paid. Shown after the free sites. Not purchased."
+      "why": "Paid. Shown after the free truck sites. Not purchased."
     }
   ]
 }
 ```
 
-`action` becomes `live` only when that channel has a real public URL stored on the job, the way `listing_url` works for Marketplace. A draft the person has not confirmed stays `draft`.
+`action` becomes `live` only when that channel has a `channel_listings` row whose status is `live` and whose `listing_url` is a real public URL. Marketplace still copies that URL to `job.listing_url`. A draft the person has not confirmed stays `draft`. The fields on the row, the check-in, and the sold sync are in [channel-sync-and-inbox.md](channel-sync-and-inbox.md).
 
 ## Guardrails shared with the group slate
 

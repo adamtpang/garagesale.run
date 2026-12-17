@@ -11,8 +11,9 @@ Before teaching Garry to find Facebook Groups, draft a sell post per group, or r
 1. [`docs/context/README.md`](docs/context/README.md) — how this set fits the live app
 2. [`docs/context/fb-groups-agent.md`](docs/context/fb-groups-agent.md) — item-aware group discovery, vetting, the directory, the approval slate, guardrails
 3. [`docs/context/marketplace-routing.md`](docs/context/marketplace-routing.md) — free-first channel order by ship class
+4. [`docs/context/channel-sync-and-inbox.md`](docs/context/channel-sync-and-inbox.md) — one listing row per platform, check-in metrics, the shared inbox, and delist-on-sold
 
-Those files are a build spec for a future change. They are not instructions for an installed Garry. Do not paste them into `docs/GARRY.md` or `SHARED` until the app can store the new results and a person can approve each group. Until then, Garry posts to Facebook Marketplace only, and only after an `approved` event.
+Those files are a build spec for a future change. They are not instructions for an installed Garry. Do not paste them into `docs/GARRY.md` or `SHARED` until the app can store the new results and a person can approve each post and each reply. Until then, Garry posts to Facebook Marketplace only, and only after an `approved` event.
 
 ## Do not revive
 

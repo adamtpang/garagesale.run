@@ -334,4 +334,4 @@ What `group_slate[]` holds so the page can render without joining Facebook itsel
 }
 ```
 
-`status` moves `draft` → `approved` → `posted` or `failed`. The job stage stays where the Marketplace flow put it.
+`status` moves `draft` → `approved` → `posted` or `failed`. The job stage stays where the Marketplace flow put it. A posted group also becomes one `channel_listings` row (`platform: "facebook_group"`). Metrics, the shared inbox, and taking that post down when the item sells are in [channel-sync-and-inbox.md](channel-sync-and-inbox.md).
