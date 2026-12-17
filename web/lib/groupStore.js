@@ -35,7 +35,7 @@ export async function saveReports(account, raw, { dry = false } = {}) {
     const shared = facts.visibility === 'public' || (!facts.visibility && !!old);
     const saved = shared ? mergeFacts(old, facts) : null;
     if (saved && !dry) await saveNewest(FACTS, `${facts.id}/`, saved);
-    const h = mergeHistory(await readNewest(`${folder}${facts.id}/`), { name: facts.name, url: facts.url, join_status, facts: shared ? undefined : facts, checked: true });
+    const h = mergeHistory(await readNewest(`${folder}${facts.id}/`), { name: facts.name, url: facts.url, join_status, facts: shared ? null : facts, checked: true });
     if (!dry) await saveNewest(folder, `${facts.id}/`, h);
     return { ...(saved || h.facts), shared, yours: tally(h) };
   }));

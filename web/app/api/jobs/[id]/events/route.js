@@ -1,8 +1,8 @@
 import { botPrincipal, canWork, sha } from '../../../../../lib/accounts';
 import { getJob, saveJob, addLog, json } from '../../../../../lib/store';
 import { isApproved, skipsApproval, undoesApproval } from '../../../../../lib/newJob';
-import { findTarget, followStage, marketplaceStop, placesToAvoid, readChannels, recommendChannels, reportTarget } from '../../../../../lib/channels';
-import { historyReady, noteOutcome, saveReports } from '../../../../../lib/groupStore';
+import { findTarget, followStage, marketplaceStop, placesToAvoid, readChannels, recommendChannels, recost, reportTarget } from '../../../../../lib/channels';
+import { historyReady, noteOutcome, notePace, saveReports } from '../../../../../lib/groupStore';
 import { MAX_GROUPS, readBrief, readSlate } from '../../../../../lib/slate';
 import { approveLink, originOf } from '../../../../../lib/tokens';
 export const dynamic = 'force-dynamic';
@@ -12,7 +12,7 @@ export async function POST(req, { params }) {
   if (!who) return json({ error: 'unauthorized' }, 401);
   const body = await req.json().catch(() => null);
   if (!body || !body.type) return json({ error: 'body must have a type' }, 400);
-  const job = await getJob(params.id);
+  let job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   if (!canWork(job, who)) return json({ error: 'This job belongs to another account.' }, 403);
   const moving = body.type === 'log' || body.type === 'stage' ? String(body.stage || '') : '';
@@ -22,7 +22,7 @@ export async function POST(req, { params }) {
   const held = marketplaceStop(job, moving || (body.type === 'result' && body.listing_url ? 'live' : ''));
   if (held) return json({ error: held.error, reason: held.reason, hint: held.hint }, held.status);
   if (body.type === 'result' && body.listing_url && skipsApproval(job, 'live')) return json({ error: "This item can't have a listing_url before your person approves it.", reason: 'needs-approval' }, 409);
-  let outcome = null;
+  let outcome = null; let wentOut = false;
   if (body.type === 'log') {
     if (body.stage) job.stage = String(body.stage);
     addLog(job, body.message ?? '', body.stage || job.stage, 'worker');
@@ -50,15 +50,21 @@ export async function POST(req, { params }) {
     // What the bot saw goes into the directory first, so the slate is built from the same facts every item gets.
     try { saved = await saveReports(who.account, body.groups, { dry: !!job.test }); } catch (e) { return json({ error: 'Could not save the groups just now.' }, 503); }
     if (saved.error) return json({ error: saved.error, hint: saved.hint, reason: saved.reason }, saved.status || 400);
+    // Saving took a while. The person may have pressed Approve meanwhile, so carry on from the item as it is now.
+    job = await getJob(params.id);
+    if (!job) return json({ error: 'not found' }, 404);
     const slate = readSlate(job, body.groups, new Map(saved.groups.map((g) => [g.id, g])));
     if (slate.error) return json({ error: slate.error, hint: slate.hint, reason: slate.reason }, 400);
     job.groups = slate.groups; job.groups_left_out = slate.left_out;
     const n = job.groups.length;
     addLog(job, `${n ? `Found ${n} Facebook group${n === 1 ? '' : 's'} to choose from` : 'Found no Facebook groups that fit'}${slate.left_out.length ? `. Left out ${slate.left_out.length}` : ''}`, job.stage, 'worker');
   } else if (body.type === 'target') {
+    const was = (findTarget(job, String(body.target || '')) || {}).state;
     const did = reportTarget(job, body);
     if (did.error) return json({ error: did.error, reason: did.reason, hint: did.hint }, did.status);
     const t = did.target;
+    // The gap between two items' posts counts from when the post really went out, which can be long after it was sent to Garry.
+    wentOut = t.id.startsWith('group-') && was !== 'in_review' && ['posted', 'in_review'].includes(t.state);
     if (t.state === 'posted') outcome = [t.id, { posted: job.id }];
     addLog(job, { working: `Working on ${t.name}`, posted: `Posted in ${t.name}`, in_review: `Sent to ${t.name}. A group admin has to approve it`, draft_ready: `Draft filled in on ${t.name}. Stopped at: ${t.stopped_at}`, failed: `${t.name}: ${t.problem}` }[t.state], job.stage, 'worker');
   } else if (body.type === 'question') {
@@ -92,10 +98,12 @@ export async function POST(req, { params }) {
     return json({ error: 'unknown type' }, 400);
   }
   if (moving === 'awaiting_approval' && job.kind === 'sell' && !job.channels) job.channels = recommendChannels(job);
-  // Worked out again each time, since the title can change.
-  if (job.channels) job.avoid = placesToAvoid(job);
+  // Worked out again each time, since the title, the price and the brief can change.
+  if (job.channels) { recost(job); job.avoid = placesToAvoid(job); }
   followStage(job);
   await saveJob(job);
+  // The report is saved, so a fault here must not make Garry report it again.
+  if (wentOut) { try { await notePace(job); } catch (e) { console.error('pace not saved', e && e.message); } }
   if (outcome) await noteOutcome(job, ...outcome);
   // The draft is ready: hand back the link to send the person. It is made here, never stored with the item.
   if (moving === 'awaiting_approval' && job.kind === 'sell') return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person. Do not post until you get the approved event.' });

@@ -38,20 +38,26 @@ function costOf(id, { kind, dealer, price, trailer }) {
   return { cost: 'free', fee: null };
 }
 
-const COMMERCIAL = /\b(box truck|semi|tractor[- ]trailer|day ?cab|sleeper cab|dump truck|flat ?bed|reefer|step ?van|cargo van|bucket truck|tow truck|cutaway|commercial truck|work truck|freightliner|peterbilt|kenworth|isuzu np|e-?350|e-?450|f-?[4-7]50|utility trailer|enclosed trailer)\b/i;
-const VEHICLE = /\b(car|truck|pickup|suv|sedan|coupe|van|minivan|motorcycle|rv|camper|motorhome|vehicle)\b/i;
-const NOT_VEHICLE = /\b(toy|model|diecast|poster|part|parts|seat cover|floor mats?|phone|audio|stereo|game)\b/i;
+const COMMERCIAL = /\b(box truck|semi[- ]?(?:truck|trailer|tractor)|semis?(?=[.,]|$)|tractor[- ]trailer|day ?cab|sleeper cab|dump truck|flat ?bed(?! (?:scanner|printer|frame|sheet))|reefer|step ?van|cargo van|bucket truck|tow truck|cutaway|commercial truck|work truck|freightliner|peterbilt|kenworth|isuzu np|e-?350|e-?450|f-?[4-7]50|utility trailer|enclosed trailer)s?\b/i;
+const VEHICLE = /\b(car|truck|pickup|suv|sedan|coupe|van|minivan|motorcycle|rv|camper|motorhome|vehicle)s?\b/i;
+// A category that is only for vehicles settles it, whatever the title leaves out: "2012 Honda Civic".
+const VEHICLE_CATEGORY = /^\s*(?:vehicles?|cars?|trucks?|cars? (?:&|and) trucks?|motorcycles?|rvs?|rvs? (?:&|and) campers?)\s*$/i;
+// "Car seat" isn't a car, and "pickup only" isn't a truck.
+const NOT_THE_THING = /\b(?:car|truck|pickup|suv|van|rv|motorcycle|vehicle)s? (?:seats?|covers?|chargers?|mounts?|racks?|mats?|vacuums?|jacks?|battery|batteries|tires?|wheels?|rims?|ramps?|beds?|tool ?box(?:es)?|toppers?|caps?|hitch(?:es)?|helmets?|jackets?|organizers?|speakers?|radios?)\b|\b(?:local|free|porch|curbside|for|cash) pick ?up\b|\bpick ?up (?:only|in|at|near|today|required|preferred|available)\b/gi;
+const NOT_VEHICLE = /\b(toy|(?:scale|plastic) model|model (?:car|truck|train|kit|plane|airplane|ship)s?|die-?cast|poster|part|parts|seat cover|floor mats?|phone|audio|stereo|game)\b/i;
 const SHIPS = /\b(camera|lens|phone|iphone|laptop|macbook|headset|headphones|console|watch|card|collectible|vintage|guitar|amp|audio|microphone|jewelry|handbag|electronics|raspberry|vision pro)\b/i;
 const num = (v) => { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null; };
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-const words = (job) => { const R = job.results || {}; const L = R.listing || {}; const I = R.identification || {}; return [L.title, L.category, I.name, I.category].filter(Boolean).join(' '); };
+const words = (job) => { const R = job.results || {}; const L = R.listing || {}; const I = R.identification || {}; return [L.title, L.category, I.name, I.category].filter(Boolean).join('. '); };
 // What kind of item it is, from what Garry worked out about it. The brief decides whether it ships, once there is one.
 export function itemKind(job) {
   const s = words(job); const ships = (job.brief || {}).ship_class;
   if (ships === 'shippable') return 'ships_well';
   if (COMMERCIAL.test(s) && !NOT_VEHICLE.test(s)) return 'commercial_vehicle';
-  if (VEHICLE.test(s) && !NOT_VEHICLE.test(s)) return 'vehicle';
+  const R = job.results || {};
+  if ([R.listing, R.identification].some((x) => x && VEHICLE_CATEGORY.test(String(x.category || '')))) return 'vehicle';
+  if (VEHICLE.test(s.replace(NOT_THE_THING, ' ')) && !NOT_VEHICLE.test(s)) return 'vehicle';
   return ships !== 'local_only' && SHIPS.test(s) ? 'ships_well' : 'local';
 }
 
@@ -64,7 +70,19 @@ export const placesToAvoid = (job) => (SOLAR.test(words(job)) ? NO_SALES.map(([n
 const about = (job) => { const R = job.results || {}; return { kind: itemKind(job), dealer: (job.brief || {}).dealer === true, price: num(job.approved_price) ?? num((R.listing || {}).price) ?? num((R.price || {}).recommended), trailer: /\b(utility|enclosed) trailer\b/i.test(words(job)) }; };
 function entry(id, reason, item, more = {}) {
   const c = CHANNELS[id]; const own = costOf(id, item); const cost = more.paid ? 'paid' : own.cost;
-  return { id, name: c.name, mode: c.mode, url: c.url, reason, cost, paid: cost === 'paid', fee: more.fee || own.fee, selected: cost === 'free', state: 'proposed' };
+  return { id, name: c.name, mode: c.mode, url: c.url, reason, cost, paid: cost === 'paid', fee: more.fee || own.fee, said: more.paid || more.fee ? { paid: !!more.paid, fee: more.fee } : undefined, selected: cost === 'free', state: 'proposed' };
+}
+// These two are for private sellers only.
+const PRIVATE_ONLY = ['nextdoor', 'diy_solar_forum'];
+// Works the costs out again. The brief, the title and the price can all change after the places were ranked, and each
+// can change what a place costs. What the person ticked, and what Garry read on a site itself (said), stay as they were.
+export function recost(job) {
+  if (!Array.isArray(job.channels)) return;
+  const item = about(job); const settled = (c) => c.chosen || c.state !== 'proposed';
+  job.channels = freeFirst(job.channels.filter((c) => settled(c) || !item.dealer || !PRIVATE_ONLY.includes(c.id)).map((c) => {
+    const next = entry(c.id, c.reason, item, c.said);
+    return { ...c, cost: next.cost, paid: next.paid, fee: next.fee, selected: settled(c) ? c.selected : next.selected };
+  }));
 }
 // Marketplace first, then everything that costs nothing to list, then paid places. Otherwise the order it came in.
 const tier = (c) => (c.id === 'facebook_marketplace' ? 0 : c.paid ? 2 : 1);
@@ -75,7 +93,6 @@ export function recommendChannels(job) {
   const item = about(job); const { kind, dealer, price } = item;
   const near = text(job.location, 60) ? ` near ${text(job.location, 60)}` : ' near you';
   const list = [['facebook_marketplace', `Free, and where most local buyers look${near}.`]];
-  // Nextdoor and the solar forum are for private sellers only.
   const nextdoor = () => { if (!dealer) list.push(['nextdoor', 'Neighbors close enough to come and get it. Personal items only, no resellers.']); };
   const forum = () => { if (SOLAR.test(words(job)) && !dealer) list.push(['diy_solar_forum', 'Its marketplace is for people selling spare solar gear. Individuals only.']); };
   if (kind === 'commercial_vehicle') {
@@ -113,7 +130,7 @@ export function readChannels(job, raw) {
     const next = entry(id, reason, item, { paid: c.paid === true || (fee && fee.usd > 0), fee });
     const old = before.get(id);
     // What the person chose, and how far it got, is never changed by a new ranking.
-    out.push(old && (old.state !== 'proposed' || old.chosen) ? { ...old, reason, cost: next.cost, paid: next.paid, fee: next.fee } : next);
+    out.push(old && (old.state !== 'proposed' || old.chosen) ? { ...old, reason, cost: next.cost, paid: next.paid, fee: next.fee, said: next.said } : next);
   }
   // Marketplace is the place the Approve button is about, and a place already under way can't drop off the list.
   for (const old of before.values()) if (!seen.has(old.id) && old.state !== 'proposed') { seen.add(old.id); out.push(old); }
@@ -227,6 +244,8 @@ export function reportTarget(job, body, at = new Date().toISOString()) {
 export function marketplaceStop(job, stage) {
   if (job.kind !== 'sell' || job.test || !Array.isArray(job.channels) || !['approved', 'posting', 'live'].includes(String(stage))) return null;
   if (job.marketplace_held) return no('Your person left Facebook Marketplace out.', 'needs-approval', 'Do not post it there. An approved event comes if they change their mind.');
+  // A post that already went up before the sale can still be reported live.
+  if (job.sold && stage !== 'live') return no('This item is sold.', 'sold', 'Do not post it. Report the work done and stop.');
   return isApproved(job) ? null : no(`This item can't move to ${stage} before your person approves it.`, 'needs-approval', 'Wait for the approved event.');
 }
 // Copies how far the item got onto its Marketplace entry. Without the person's Approve it stays proposed.

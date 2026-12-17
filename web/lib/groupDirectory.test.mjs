@@ -83,3 +83,12 @@ test('search: ready first, blocked last, near the item, and private groups only 
   assert.equal(run({ limit: 1 }).groups.length, 1); assert.equal(run({ limit: 1 }).total, 4);
   assert.equal(searchGroups({ facts: shared }, NOW).total, 6);
 });
+
+test('once a group is shared, the old private copy no longer hides the newer facts', () => {
+  const url = 'https://www.facebook.com/groups/abc'; const seen = (x) => readReport({ name: 'A', url, ...x }).facts;
+  const mine = mergeHistory(null, { name: 'A', url, join_status: 'joined', facts: seen({ rules: { for_sale_allowed: false, summary: 'No sales.' } }) });
+  const now = mergeHistory(mine, { name: 'A', url, facts: null });
+  const [g] = searchGroups({ facts: [seen({ visibility: 'public', rules: { for_sale_allowed: true, summary: 'Sales ok.' } })], histories: [now] }).groups;
+  assert.equal(g.standing, 'ready'); assert.equal(g.shared, true); assert.equal(g.yours.join_status, 'joined');
+  assert.ok(mergeHistory(mine, { name: 'A', url }).facts, 'leaving facts out keeps them');
+});

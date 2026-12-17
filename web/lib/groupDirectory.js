@@ -90,6 +90,8 @@ export function mergeHistory(old, { name, url, join_status, facts, posted, messa
   const h = { ...(old || {}), id: groupKey(url), url: groupAddress(url).url, name: plain(name, 120) || (old && old.name) || '', updated_at: at };
   if (join_status) h.join_status = join_status;
   if (facts) h.facts = mergeFacts(old && old.facts, facts);
+  // null: the group is shared now, so this account's own copy would only go stale and hide the newer facts.
+  if (facts === null) delete h.facts;
   if (checked) h.checked_at = at;
   if (posted && !(h.posts || []).includes(posted)) { h.posts = add(h.posts, posted); h.last_post_at = at; }
   h.dms = add(h.dms, message);

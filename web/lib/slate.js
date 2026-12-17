@@ -34,13 +34,18 @@ export function readBrief(job, raw) {
 // ---- does a group cover the pickup area ----
 const STATES = { al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california', co: 'colorado', ct: 'connecticut', de: 'delaware', fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois', in: 'indiana', ia: 'iowa', ks: 'kansas', ky: 'kentucky', la: 'louisiana', me: 'maine', md: 'maryland', ma: 'massachusetts', mi: 'michigan', mn: 'minnesota', ms: 'mississippi', mo: 'missouri', mt: 'montana', ne: 'nebraska', nv: 'nevada', nh: 'new hampshire', nj: 'new jersey', nm: 'new mexico', ny: 'new york', nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma', or: 'oregon', pa: 'pennsylvania', ri: 'rhode island', sc: 'south carolina', sd: 'south dakota', tn: 'tennessee', tx: 'texas', ut: 'utah', vt: 'vermont', va: 'virginia', wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming' };
 const flat = (v) => ` ${String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+// The state after the comma in "Austin, TX" or "Albany, New York", or null.
+const stateIn = (place) => { const rest = flat(String(place || '').split(',').slice(1).join(' ')).trim(); return STATES[rest.split(' ')[0]] || Object.values(STATES).find((n) => rest.startsWith(n)) || null; };
 // true, false, or null when there is no telling. said: what the bot saw on the group page, for a town the names miss.
 export function coversArea(facts, area, said) {
   if (typeof said === 'boolean') return said;
   const [city, rest] = String(area || '').split(','); const region = flat(facts.region);
   if (!flat(city).trim() || (!region.trim() && !flat(facts.name).includes(flat(city)))) return null;
+  // Portland, Maine isn't Portland, Oregon.
+  const here = stateIn(area); const there = stateIn(facts.region);
+  if (here && there && here !== there) return false;
   if (region.includes(flat(city)) || flat(facts.name).includes(flat(city))) return true;
-  const st = flat(rest).trim().split(' ')[0]; const state = STATES[st] || flat(rest).trim();
+  const state = here || flat(rest).trim();
   if (!state) return null;
   // "Central Texas" covers a Texas city. "Dallas, Texas" doesn't cover Austin.
   let left = region;

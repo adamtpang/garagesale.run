@@ -1,14 +1,16 @@
 // Checks on the words of a group post. Safe to use in the browser, so the page can warn about the same things.
 
-// $28,000, $45.50 or $28k.
-const PRICE = /\$\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?k\b)?/gi;
-const prices = (post) => (String(post || '').match(PRICE) || []).map((m) => Number(m.replace(/[^\d.]/g, '')) * (/k$/i.test(m) ? 1000 : 1));
+// $28,000, $45.50 or $28k. Also a number that is plainly a price without the sign: "asking 28,000", "28k firm".
+const N = '\\d+(?:,\\d{3})*(?:\\.\\d+)?(?:\\s?k\\b)?'; const BARE = `(?<![\\d,.$])(?=\\d{2}|\\d\\s?k)${N}`;
+const PRICE = new RegExp(`\\$\\s?${N}|(?<=\\b(?:asking|priced?|usd)(?: price)?(?: is| at| of)?:? )${BARE}|${BARE}(?=\\s?(?:dollars|usd|obo|or best offer|firm)\\b)`, 'gi');
+const amount = (m) => Number(m.replace(/[^\d.]/g, '')) * (/k$/i.test(m) ? 1000 : 1);
+const prices = (post) => (String(post || '').match(PRICE) || []).map(amount);
 // Every price in the post that isn't the item's own.
 export const strayPrices = (post, price) => prices(post).filter((n) => price === null || price === undefined || n !== Number(price));
 // Swaps the old price for the new one, and leaves every other word alone.
 export function reprice(post, from, to) {
   if (from === null || from === undefined || Number(from) === Number(to)) return post;
-  return String(post || '').replace(PRICE, (m) => (prices(m)[0] === Number(from) ? `$${Number(to).toLocaleString('en-US')}` : m));
+  return String(post || '').replace(PRICE, (m) => (amount(m) === Number(from) ? `$${Number(to).toLocaleString('en-US')}` : m));
 }
 
 // The first sentence, as a set of plain words.
@@ -24,7 +26,7 @@ export function sameOpening(a, b) {
 export function contactIn(post) {
   const s = String(post || '');
   if (/[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(s)) return 'an email address';
-  if (/(?:\+?1[ .-]?)?\(?\b\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/.test(s)) return 'a phone number';
+  if (/(?<!\d)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|\d{3}[ .-]\d{3}[ .-]?\d{4}|\d{6}-\d{4}|\d{10})(?!\d)/.test(s)) return 'a phone number';
   if (/\b\d{1,5}\s+(?:[NSEW]\.?\s+)?[A-Z][\w.]*(?:\s+[A-Z][\w.]*)?\s+(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Circle)\b/.test(s)) return 'a street address';
   return null;
 }

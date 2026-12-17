@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PENDING_NAME } from './store.js';
 import { strayPrices } from './postCheck.js';
-import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, placesToAvoid, readChannels, recommendChannels, releaseNext, reportTarget } from './channels.js';
+import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, placesToAvoid, readChannels, recommendChannels, recost, releaseNext, reportTarget } from './channels.js';
 import { nextGroupAt } from './pacing.js';
 
 const AT = '2026-12-16T18:00:00.000Z';
@@ -79,6 +79,31 @@ test('each place costs what its own page says, for this item and this seller', (
   assert.deepEqual(cost(item('Wooden desk', 60), 'craigslist'), ['free', null]); assert.deepEqual(cost(dealer(item('Wooden desk', 60)), 'craigslist'), ['paid', 5]);
   assert.ok(!place(dealer(item('Wooden desk', 60)), 'nextdoor'), 'Nextdoor does not allow business sellers');
   assert.match(place(car(6000), 'offerup').fee.note, /One free car or truck/); assert.doesNotMatch(place(item('Wooden desk', 60), 'offerup').fee.note, /truck/);
+});
+
+test('cars are cars, and things for cars are not', () => {
+  const kind = (title, category) => itemKind({ results: { listing: { title, category } } });
+  for (const [t, c] of [['2012 Honda Civic', 'Vehicles'], ['2012 Honda Civic', 'Cars & Trucks'], ['Tesla Model 3 sedan', 'Vehicles'], ['Tesla Model 3 sedan', ''], ['Yamaha R6', 'Motorcycles']]) assert.equal(kind(t, c), 'vehicle', t);
+  for (const [t, c] of [['Graco car seat', 'Baby'], ['Oak desk, pickup only', 'Furniture'], ['Sofa, local pickup', 'Furniture'], ['Truck bed tool box', 'Tools'], ['Semi-gloss paint', 'Home'], ['Model car kit', 'Toys'], ['Brake pads', 'Vehicle parts']]) assert.equal(kind(t, c), 'local', t);
+  for (const [t, c] of [['Volvo VNL semi', 'Vehicles'], ['2018 box truck lift gate', ''], ['Semi truck', '']]) assert.equal(kind(t, c), 'commercial_vehicle', t);
+});
+
+test('costs follow the brief and the price, and the ticks do not', () => {
+  const j = { ...item('Wooden desk', 60) };
+  j.channels = readChannels(j, [{ id: 'craigslist', reason: 'x' }, { id: 'nextdoor', reason: 'x' }, { id: 'offerup', reason: 'x', fee_usd: 3, fee_source: 'https://offerup.com/fees' }]).channels;
+  assert.equal(at(j, 'craigslist').cost, 'free');
+  j.brief = { dealer: true }; recost(j);
+  assert.equal(at(j, 'craigslist').cost, 'paid'); assert.equal(at(j, 'craigslist').selected, false); assert.equal(at(j, 'nextdoor'), undefined, 'it bans businesses');
+  assert.equal(at(j, 'offerup').fee.usd, 3, 'what Garry read on the site is kept'); assert.equal(at(j, 'offerup').paid, true);
+  const car = item('2012 Honda Civic sedan', 20000); car.channels = recommendChannels(car); assert.equal(at(car, 'ebay').fee.usd, 79);
+  choose(car, ['facebook_marketplace', 'craigslist']); car.approved_price = 9000; recost(car);
+  assert.equal(at(car, 'ebay').fee.usd, 34); assert.equal(at(car, 'craigslist').selected, true); assert.equal(at(car, 'offerup').selected, false);
+});
+
+test('a sold item is not posted to Marketplace, but a post already up can be reported', () => {
+  const j = { ...truck(), kind: 'sell', stage: 'approved', approved_at: AT, channels: recommendChannels(truck()), sold: { at: AT, from: 'other' } };
+  assert.equal(marketplaceStop(j, 'posting').reason, 'sold'); assert.equal(marketplaceStop(j, 'live'), null);
+  assert.equal(marketplaceStop({ ...j, sold: undefined }, 'posting'), null);
 });
 
 test('the brief decides whether it ships', () => {

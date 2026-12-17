@@ -119,3 +119,17 @@ test('a new price reaches the drafts not yet approved, and only those', () => {
   j.approved_price = 26500; settlePrice(j, 28000);
   assert.match(j.groups.find((g) => g.id === 'group-two').draft, /\$26,500/); assert.match(j.groups.find((g) => g.id === 'group-one').approved_text, /\$28,000/);
 });
+
+test('a price without a dollar sign, and a phone number without dashes, are still caught', () => {
+  assert.deepEqual(strayPrices('Asking 26,000.', 28000), [26000]); assert.deepEqual(strayPrices('26k firm', 28000), [26000]); assert.deepEqual(strayPrices('USD 26000 or best offer', 28000), [26000]);
+  assert.deepEqual(strayPrices('Asking 28,000 OBO', 28000), []);
+  assert.deepEqual(strayPrices('2018 NPR, 112k miles, 16 ft, 4k screen, 5 kW', 28000), []);
+  assert.equal(reprice('Asking 28,000 firm. 112,000 miles.', 28000, 27000), 'Asking $27,000 firm. 112,000 miles.');
+  for (const p of ['Text 5125551234', '(512)555-1234', '512-555-1234', '+1 512 555 1234', '15125551234']) assert.equal(contactIn(p), 'a phone number', p);
+  for (const p of ['112000 miles, 2018 model', '28,000 and 112,000', 'OEM 1707000-11-J']) assert.equal(contactIn(p), null, p);
+});
+
+test('the same city name in another state is not the same place', () => {
+  assert.equal(coversArea({ name: 'x', region: 'Portland, ME' }, 'Portland, OR'), false); assert.equal(coversArea({ name: 'x', region: 'Portland, Oregon' }, 'Portland, OR'), true);
+  assert.equal(coversArea({ name: 'x', region: 'Albany, New York' }, 'Albany, NY 12207'), true);
+});
