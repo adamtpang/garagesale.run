@@ -91,6 +91,11 @@ export function readChannels(job, raw) {
 }
 
 const GROUP_URL = /^https:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/([A-Za-z0-9._-]{2,80})\/?(?:[?#].*)?$/;
+// A Facebook group's address, written one way, or null when it isn't one.
+export function groupAddress(url) {
+  const m = GROUP_URL.exec(String(url || '').trim());
+  return m ? { slug: m[1], url: `https://www.facebook.com/groups/${m[1]}` } : null;
+}
 export const MAX_GROUPS = 5;
 // The groups Garry found. Looking is fine without approval. Nothing here lets it join or post.
 export function readGroups(job, raw) {
@@ -98,9 +103,9 @@ export function readGroups(job, raw) {
   if (raw.length > MAX_GROUPS) return { error: `Send at most ${MAX_GROUPS} groups.`, hint: 'Pick the ones that fit the item and place best.' };
   const before = new Map((job.groups || []).map((g) => [g.id, g])); const out = []; const seen = new Set();
   for (const g of raw) {
-    const m = GROUP_URL.exec(String((g && g.url) || '').trim());
-    if (!m) return { error: 'Every group needs its Facebook address.', hint: 'Like https://www.facebook.com/groups/1234567890.' };
-    const id = `group-${m[1].toLowerCase()}`; const name = text(g.name, 120); const draft = String(g.draft || '').trim().slice(0, 5000);
+    const a = groupAddress(g && g.url);
+    if (!a) return { error: 'Every group needs its Facebook address.', hint: 'Like https://www.facebook.com/groups/1234567890.' };
+    const id = `group-${a.slug.toLowerCase()}`; const name = text(g.name, 120); const draft = String(g.draft || '').trim().slice(0, 5000);
     const sales = { yes: 'yes', no: 'no', true: 'yes', false: 'no' }[String(g.sales_allowed).toLowerCase()] || 'unknown';
     if (!name) return { error: 'Every group needs its name.' };
     if (!draft && sales !== 'no') return { error: `Write a draft for ${name}.`, hint: 'Fit it to the group. The person can change it before approving.' };
@@ -109,7 +114,7 @@ export function readGroups(job, raw) {
     const old = before.get(id);
     if (old && old.state !== 'proposed') { out.push(old); continue; }
     const members = num(g.members);
-    out.push({ id, name, url: `https://www.facebook.com/groups/${m[1]}`, members: members !== null && members >= 0 ? Math.round(members) : null, joined: typeof g.joined === 'boolean' ? g.joined : null, sales_allowed: sales, rules: text(g.rules, 400), admin_review: g.admin_review === true, reason: text(g.reason, 200), draft, state: 'proposed' });
+    out.push({ id, name, url: a.url, members: members !== null && members >= 0 ? Math.round(members) : null, joined: typeof g.joined === 'boolean' ? g.joined : null, sales_allowed: sales, rules: text(g.rules, 400), admin_review: g.admin_review === true, reason: text(g.reason, 200), draft, state: 'proposed' });
   }
   for (const old of before.values()) if (!seen.has(old.id) && old.state !== 'proposed') out.push(old);
   return { groups: out };

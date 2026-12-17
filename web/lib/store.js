@@ -43,8 +43,17 @@ async function forget(...prefixes) {
   const nc = await nextCache();
   for (const pre of prefixes) { try { nc.revalidateTag(tagOf(pre)); } catch (e) {} }
 }
-async function sharedList(pre, seconds) {
-  const run = async () => (await list({ prefix: pre, limit: 1000 })).blobs.map((b) => ({ url: b.url, pathname: b.pathname, uploadedAt: b.uploadedAt }));
+async function sharedList(pre, seconds, pages = 1) {
+  const run = async () => {
+    const all = []; let cursor;
+    for (let i = 0; i < pages; i++) {
+      const page = await list({ prefix: pre, limit: 1000, cursor });
+      all.push(...page.blobs.map((b) => ({ url: b.url, pathname: b.pathname, uploadedAt: b.uploadedAt })));
+      if (!page.hasMore) break;
+      cursor = page.cursor;
+    }
+    return all;
+  };
   const nc = await nextCache();
   return nc ? nc.unstable_cache(run, ['blob-list', pre], { revalidate: seconds, tags: [tagOf(pre)] })() : run();
 }
@@ -329,6 +338,40 @@ export async function readLatest(prefixKey) {
   const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
   if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} await forget(prefixKey); }
   return r.ok ? r.json() : null;
+}
+// ---- folders of small records: <folder><id>/v-<time>-<rand>.json, newest wins ----
+
+// The newest version, straight from storage, for code about to change it. Null only when there is none: if it is
+// there and can't be read, this throws, so a change is never made on top of nothing.
+export async function readNewest(prefixKey) {
+  const { blobs } = await list({ prefix: prefixKey, limit: 1000 });
+  if (!blobs.length) return null;
+  const newest = blobs.reduce((a, b) => (a.pathname > b.pathname ? a : b));
+  const r = await fetch(newest.url, { cache: 'no-store' });
+  if (!r.ok) throw new Error('could not read the newest version');
+  return r.json();
+}
+// Saves a new version and clears out old ones. The one before is kept, for a page that is still reading it.
+export async function saveNewest(folder, sub, obj) {
+  await saveVersioned(`${folder}${sub}`, obj);
+  await forget(folder);
+  try {
+    const { blobs } = await list({ prefix: `${folder}${sub}`, limit: 1000 });
+    const old = blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1)).slice(0, -2).map((b) => b.url);
+    if (old.length) await del(old);
+  } catch (e) {}
+}
+// The newest version of every record in a folder, most recently changed first, up to 400 records.
+export async function listNewest(folder) {
+  const newest = new Map();
+  for (const b of await sharedList(folder, 60, 5)) {
+    const sub = b.pathname.slice(folder.length).split('/')[0]; const had = newest.get(sub);
+    if (!had || b.pathname > had.pathname) newest.set(sub, b);
+  }
+  const top = [...newest.values()].sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)).slice(0, 400);
+  const out = [];
+  for (let i = 0; i < top.length; i += 25) out.push(...await Promise.all(top.slice(i, i + 25).map(async (b) => { try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; } })));
+  return out.filter(Boolean);
 }
 // Approving a listing or sending a buyer reply acts on the owner's Facebook account, so it needs the owner key.
 // GS_OWNER_KEY, or GS_LEDGER_KEY when that is the only one set. With no key on the server, nothing can be approved.
