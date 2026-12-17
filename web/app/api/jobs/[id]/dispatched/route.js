@@ -1,5 +1,5 @@
 import { botPrincipal, canWork } from '../../../../../lib/accounts';
-import { getJob, saveJob, clearPending, claimPending, validId, json } from '../../../../../lib/store';
+import { getJob, saveJob, clearPending, claimPending, validId, json, redo } from '../../../../../lib/store';
 export const dynamic = 'force-dynamic';
 export async function POST(req, { params }) {
   const who = await botPrincipal(req);
@@ -15,11 +15,15 @@ export async function POST(req, { params }) {
   // An account's Garry claims: the item is kept as "claimed" until the bot reports it done. The site owner's
   // relay just clears, as before.
   const removed = who.account ? (await claimPending(params.id, event, key)).length : await clearPending(params.id, event, key);
-  const job = await getJob(params.id);
-  if (job && (!event || job.pending_event === event)) {
-    delete job.pending_event; delete job.pending_at; delete job.pending_payload; job.dispatched_at = new Date().toISOString();
-    await saveJob(job);
-  }
+  // Only this part is ever run again: a second claim would find the work gone and answer claimed: false.
+  const job = await redo(async () => {
+    const j = await getJob(params.id);
+    if (j && (!event || j.pending_event === event)) {
+      delete j.pending_event; delete j.pending_at; delete j.pending_payload; j.dispatched_at = new Date().toISOString();
+      await saveJob(j);
+    }
+    return j;
+  });
   // claimed: this call took the work. false means another run already took it, and the caller must not do it.
   return json({ ok: true, removed, claimed: removed > 0, next: who.account ? 'When the work is finished, POST /api/jobs/<id>/done with the same event and key.' : undefined, job });
 }

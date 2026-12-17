@@ -2,12 +2,12 @@ import { approvalGate } from '../../../../../lib/approver';
 import { findTarget } from '../../../../../lib/channels';
 import { noteOutcome } from '../../../../../lib/groupStore';
 import { isApproved } from '../../../../../lib/newJob';
-import { addLog, getJob, json, saveJob } from '../../../../../lib/store';
+import { addLog, getJob, json, saveJob, redoing } from '../../../../../lib/store';
 export const dynamic = 'force-dynamic';
 
 // The person says the item sold, and where the buyer came from. A bot can't say it for them.
 // Body: { from: "facebook_marketplace" | a group's id | "other", undo?, approve_token? }
-export async function POST(req, { params }) {
+export const POST = redoing(async (req, { params }) => {
   const job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   const body = (await req.json().catch(() => null)) || {};
@@ -29,4 +29,4 @@ export async function POST(req, { params }) {
   await saveJob(job);
   if (t && t.id.startsWith('group-')) await noteOutcome(job, t.id, { sale: job.id });
   return json(job);
-}
+});

@@ -1,6 +1,6 @@
 import { botPrincipal, sessionAccount } from '../../../lib/accounts';
 import { wakeGarry } from '../../../lib/wake';
-import { getJob, hasWork, recentJobs, saveJob, uploadImage, addLog, fireWebhook, markPending, isTest, indexPending, newId, now, json } from '../../../lib/store';
+import { getJob, hasWork, recentJobs, saveJob, uploadImage, addLog, fireWebhook, markPending, isTest, indexPending, newId, now, json, SaveConflict } from '../../../lib/store';
 import { fingerprint, readIdempotencyKey, readJob } from '../../../lib/newJob';
 import { derive, originOf } from '../../../lib/tokens';
 export const dynamic = 'force-dynamic';
@@ -93,6 +93,10 @@ export async function POST(req) {
     if (!bot) return json({ id });
     return json({ id, ...about(job), work: { event: 'created', key: pendingKey }, next: `Claim the work with POST /api/jobs/${id}/dispatched and this event and key. If claimed is false, your webhook run already has it.` }, 201);
   } catch (e) {
+    // The same request twice at once. The other one saved the item and queues it, so this one only answers.
+    const first = e instanceof SaveConflict ? await getJob(id, { archived: true }) : null;
+    if (first && first.idem !== job.idem) return json({ error: 'This Idempotency-Key was already used for a different item.', reason: 'idempotency-key-reused' }, 409);
+    if (first) return json({ id, ...about(first), ...(bot && !first.test ? { work: { event: 'created', key: workKey } } : {}), replayed: true });
     return json({ error: 'failed to create job', detail: String(e.message || e) }, 500);
   }
 }

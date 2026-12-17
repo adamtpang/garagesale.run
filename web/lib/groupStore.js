@@ -6,7 +6,7 @@ import { sessionSecret } from './accounts.js';
 import { MAX_PER_ACCOUNT, groupKey, mergeFacts, mergeHistory, readReport, searchGroups, tally } from './groupDirectory.js';
 import { findTarget } from './channels.js';
 import { GROUP_GAP_MINUTES } from './pacing.js';
-import { listNewest, readNewest, saveNewest } from './store.js';
+import { changeNewest, listNewest, readNewest, saveNewest } from './store.js';
 import { derive } from './tokens.js';
 
 const FACTS = 'group-facts/';
@@ -30,13 +30,10 @@ export async function saveReports(account, raw, { dry = false } = {}) {
   const fresh = reports.filter((r) => !known.has(r.facts.id)).length;
   if (fresh && known.size + fresh > MAX_PER_ACCOUNT) return { error: `This account already follows ${known.size} groups, and ${MAX_PER_ACCOUNT} is the most.`, hint: 'Update the groups you already know.', reason: 'too-many-groups', status: 409 };
   const groups = await Promise.all(reports.map(async ({ facts, join_status }) => {
-    const old = await readNewest(`${FACTS}${facts.id}/`);
     // Shared only when a bot saw that the group is public. Anything else stays with this account.
-    const shared = facts.visibility === 'public' || (!facts.visibility && !!old);
-    const saved = shared ? mergeFacts(old, facts) : null;
-    if (saved && !dry) await saveNewest(FACTS, `${facts.id}/`, saved);
-    const h = mergeHistory(await readNewest(`${folder}${facts.id}/`), { name: facts.name, url: facts.url, join_status, facts: shared ? null : facts, checked: true });
-    if (!dry) await saveNewest(folder, `${facts.id}/`, h);
+    const saved = await changeNewest(FACTS, `${facts.id}/`, (old) => (facts.visibility === 'public' || (!facts.visibility && old) ? mergeFacts(old, facts) : null), { dry });
+    const shared = !!saved;
+    const h = await changeNewest(folder, `${facts.id}/`, (old) => mergeHistory(old, { name: facts.name, url: facts.url, join_status, facts: shared ? null : facts, checked: true }), { dry });
     return { ...(saved || h.facts), shared, yours: tally(h) };
   }));
   return { groups };
@@ -49,21 +46,25 @@ export async function noteOutcome(job, targetId, outcome) {
   if (job.test || !t || !groupKey(t.url) || !historyReady()) return;
   try {
     const folder = historyFolder(job.owner); const id = groupKey(t.url);
-    await saveNewest(folder, `${id}/`, mergeHistory(await readNewest(`${folder}${id}/`), { name: t.name, url: t.url, ...outcome }));
+    await changeNewest(folder, `${id}/`, (old) => mergeHistory(old, { name: t.name, url: t.url, ...outcome }));
   } catch (e) { console.error('group history not saved', e && e.message); }
 }
 
 // When this account's last group post went out, for any item, so posts for two items keep their distance too.
 // Reading it can throw. The caller then refuses, rather than risk two posts close together.
+// Returns after, the time to wait for, and number, which goes back to notePace when the post is sent out.
 const paceFolder = (account) => `group-pace/${derive('group-pace', account || 'owner', 32)}/`;
 export async function heldUntil(job) {
-  if (job.test || !historyReady()) return null;
-  const last = await readNewest(`${paceFolder(job.owner)}last/`);
+  if (job.test || !historyReady()) return { after: null, number: 0 };
+  const { value: last, number } = await readNewest(`${paceFolder(job.owner)}last/`);
   // Groups on this same item are counted from the item itself, so a post that failed can be tried again.
-  if (!last || last.job === job.id) return null;
-  return new Date(Date.parse(last.at) + GROUP_GAP_MINUTES * 60000).toISOString();
+  if (!last || last.job === job.id) return { after: null, number };
+  return { after: new Date(Date.parse(last.at) + GROUP_GAP_MINUTES * 60000).toISOString(), number };
 }
-export async function notePace(job) {
+// With a number, only the first of two items sent out at the same moment gets in. The other throws SaveConflict, and
+// on its next try it sees that it has to wait. Without one, a post that already went up is simply noted.
+export async function notePace(job, number) {
   if (job.test || !historyReady()) return;
-  await saveNewest(paceFolder(job.owner), 'last/', { job: job.id, at: new Date().toISOString() });
+  const last = { job: job.id, at: new Date().toISOString() };
+  if (number === undefined) await changeNewest(paceFolder(job.owner), 'last/', () => last); else await saveNewest(paceFolder(job.owner), 'last/', last, number);
 }

@@ -1,7 +1,7 @@
 import { canAct, ownerOf, sessionAccount } from '../../../../../../../lib/accounts';
-import { getJob, addLog, queue, json, ownerGate } from '../../../../../../../lib/store';
+import { getJob, addLog, queue, json, ownerGate, redoing } from '../../../../../../../lib/store';
 export const dynamic = 'force-dynamic';
-export async function POST(req, { params }) {
+export const POST = redoing(async (req, { params }) => {
   const job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   // An account's job needs that account signed in. The site owner's own jobs need the owner key.
@@ -19,4 +19,4 @@ export async function POST(req, { params }) {
   addLog(job, `Seller approved reply to ${q.buyer_name}`);
   await queue(job, 'reply_approved', { inquiry_id: q.id, text });
   return json(job);
-}
+});

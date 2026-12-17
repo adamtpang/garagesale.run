@@ -1,5 +1,5 @@
 import { botPrincipal, canWork, sha } from '../../../../../lib/accounts';
-import { getJob, saveJob, addLog, json } from '../../../../../lib/store';
+import { getJob, saveJob, addLog, json, redoing } from '../../../../../lib/store';
 import { isApproved, skipsApproval, undoesApproval } from '../../../../../lib/newJob';
 import { findTarget, followStage, marketplaceStop, placesToAvoid, readChannels, recommendChannels, recost, reportTarget } from '../../../../../lib/channels';
 import { historyReady, noteOutcome, notePace, saveReports } from '../../../../../lib/groupStore';
@@ -7,7 +7,7 @@ import { MAX_GROUPS, readBrief, readSlate } from '../../../../../lib/slate';
 import { approveLink, originOf } from '../../../../../lib/tokens';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req, { params }) {
+export const POST = redoing(async (req, { params }) => {
   const who = await botPrincipal(req);
   if (!who) return json({ error: 'unauthorized' }, 401);
   const body = await req.json().catch(() => null);
@@ -110,4 +110,4 @@ export async function POST(req, { params }) {
   // Groups found after the listing was approved: a link to the slate, for the person.
   if (body.type === 'groups' && isApproved(job) && job.groups.length) return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person so they can tick the groups they want. Post in none of them until you get a target_approved event.' });
   return json(job);
-}
+});

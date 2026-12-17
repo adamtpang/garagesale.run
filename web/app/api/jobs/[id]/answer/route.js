@@ -1,7 +1,7 @@
 import { canAct, ownerOf, sessionAccount } from '../../../../../lib/accounts';
-import { getJob, addLog, queue, json } from '../../../../../lib/store';
+import { getJob, addLog, queue, json, redoing } from '../../../../../lib/store';
 export const dynamic = 'force-dynamic';
-export async function POST(req, { params }) {
+export const POST = redoing(async (req, { params }) => {
   const job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   // An account's job can only be answered by that account. The site owner's jobs stay open, as before.
@@ -17,4 +17,4 @@ export async function POST(req, { params }) {
   addLog(job, `Seller answered${field ? ` (${field})` : ''}: ${answer}`);
   await queue(job, 'answered', { field, question, answer });
   return json(job);
-}
+});

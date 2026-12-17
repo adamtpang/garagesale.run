@@ -1,34 +1,27 @@
 import { ownerOf } from '../../../../../lib/accounts';
 import { approvalGate } from '../../../../../lib/approver';
 import { choose, followStage, recost } from '../../../../../lib/channels';
-import { getJob, addLog, queueAll, json } from '../../../../../lib/store';
+import { getJob, addLog, queueAll, json, redoing } from '../../../../../lib/store';
 import { takeItem } from '../../../../../lib/items';
 import { settlePrice, slatePrice } from '../../../../../lib/slate';
 import { readEdits } from '../../../../../lib/newJob';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req, { params }) {
-  let job = await getJob(params.id);
+export const POST = redoing(async (req, { params }) => {
+  const job = await getJob(params.id);
   if (!job) return json({ error: 'not found' }, 404);
   const body = await req.json().catch(() => ({}));
   const stop = await approvalGate(req, job, body && body.approve_token); if (stop) return stop;
   if (job.kind !== 'sell') return json({ error: 'only sell jobs can be approved' }, 400);
   if (ownerOf(job) && job.approved_at) return json({ error: 'This item is already approved.', reason: 'already-approved' }, 409);
-  const notReady = () => (job.stage !== 'awaiting_approval' ? json({ error: `job is ${job.stage}, not awaiting_approval` }, 409) : null);
-  if (notReady()) return notReady();
+  if (job.stage !== 'awaiting_approval') return json({ error: `job is ${job.stage}, not awaiting_approval` }, 409);
   // The ticked places. Only Marketplace is posted by this press. Every other place has a button of its own.
-  let picked = choose(job, body ? body.channels : undefined);
+  const picked = choose(job, body ? body.channels : undefined);
   if (picked.error) return json({ error: picked.error, reason: picked.reason }, picked.status);
   // An account's item takes a free place here, or a paid one, once. The site owner's own jobs are not counted.
   if (!job.test && ownerOf(job)) {
     const took = await takeItem(ownerOf(job), job.id);
     if (!took.ok) return json({ error: took.error, reason: took.reason, items: took.usage, buy: took.buy || null }, took.status);
-    // Counting it took a while. Garry may have sent groups meanwhile, so approve the item as it is now.
-    job = await getJob(params.id);
-    if (!job) return json({ error: 'not found' }, 404);
-    if (notReady()) return notReady();
-    picked = choose(job, body ? body.channels : undefined);
-    if (picked.error) return json({ error: picked.error, reason: picked.reason }, picked.status);
   }
   const price = Number(body && body.price);
   const priceBefore = slatePrice(job);
@@ -57,4 +50,4 @@ export async function POST(req, { params }) {
     ...(picked.findGroups ? [['find_groups', { location: job.location || null }]] : []),
   ]);
   return json(job);
-}
+});
