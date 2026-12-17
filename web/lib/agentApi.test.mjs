@@ -168,9 +168,13 @@ const routes = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d)
 test('the endpoint list matches the real routes exactly', () => {
   const real = routes(api).filter((f) => !f.includes('[...path]')).flatMap((f) => {
     const p = `/api/${path.relative(api, path.dirname(f)).split(path.sep).join('/')}`.replace(/\[(\w+)\]/g, '{$1}');
-    return [...fs.readFileSync(f, 'utf8').matchAll(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g)].map((m) => `${m[1]} ${p}`);
+    return [...fs.readFileSync(f, 'utf8').matchAll(/export (?:async function|const) (GET|POST|PUT|PATCH|DELETE)\b/g)].map((m) => `${m[1]} ${p}`);
   }).sort();
   assert.deepEqual(ENDPOINTS.map((e) => `${e.m} ${e.p}`).sort(), real);
+});
+
+test('every route that changes an item can do it again when another save got in first', () => {
+  for (const f of routes(path.join(api, 'jobs', '[id]'))) { const s = fs.readFileSync(f, 'utf8'); if (/\b(?:saveJob|queue|queueAll)\(/.test(s)) assert.match(s, /\bredo(?:ing)?\(/, f); }
 });
 
 test('the spec is whole: unique ids, every endpoint, errors share one shape', () => {

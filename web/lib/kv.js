@@ -44,7 +44,7 @@ const WRITE_ONCE = /^(accounts|account-keys)\//;
 
 export async function kvPut(p, obj) {
   if (!SAFE.test(p)) throw new Error('bad kv path');
-  if (blobOn()) { const b = await put(p, JSON.stringify(obj), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 }); learn(b && b.url, p); return; }
+  if (blobOn()) { const b = await put(p, JSON.stringify(obj), { access: 'public', contentType: 'application/json', addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60 }); learn(b && b.url, p); return; }
   fs.mkdirSync(path.dirname(file(p)), { recursive: true });
   fs.writeFileSync(file(p), JSON.stringify(obj));
 }

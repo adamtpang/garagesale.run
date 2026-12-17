@@ -3,13 +3,52 @@ import crypto from 'crypto';
 import { wakeGarry } from './wake.js';
 import { describeError } from './errors.js';
 
-// Each write is a new immutable version: jobs/<id>/v-<time>-<rand>.json.
-// Reads list the prefix (strongly consistent) and fetch the newest version,
-// which avoids stale CDN caches on overwritten blobs.
+// Each write is a new immutable version: jobs/<id>/v-<number>.json, one higher than the version it was based on.
+// Reads list the prefix and fetch the newest version, which avoids stale CDN caches on overwritten blobs.
+// Storage refuses a number that is already taken, so of two saves based on the same version only one gets in. The
+// other throws SaveConflict, and the whole change is made again on the newer version. Versions from before this
+// were named v-<time>-<rand>.json. The time counts as their number, so they carry on as normal.
 const prefix = (id) => `jobs/${id}/`;
 export const validId = (id) => typeof id === 'string' && /^[a-z0-9]{6,40}$/i.test(id);
 export const now = () => new Date().toISOString();
 export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+
+const numberOf = (pathname) => Number((/\/v-(\d+)[^/]*$/.exec(pathname) || [])[1]) || 0;
+export class SaveConflict extends Error { constructor() { super('Something else was saved at the same moment.'); this.name = 'SaveConflict'; } }
+// save_id tells our own save from someone else's when storage says the number is taken. It is never handed out.
+const unwrap = ({ save_id, ...obj }) => obj;
+async function saveNext(prefixKey, number, obj) {
+  const key = `${prefixKey}v-${String(number + 1).padStart(15, '0')}.json`; const save_id = crypto.randomUUID();
+  try {
+    await put(key, JSON.stringify({ ...obj, save_id }), { access: 'public', contentType: 'application/json', addRandomSuffix: false, allowOverwrite: false, cacheControlMaxAge: 60 });
+  } catch (e) {
+    // Refused, or an answer that got lost on the way. Look at what is there rather than trust the wording of an error.
+    const b = (await list({ prefix: key, limit: 5 })).blobs.find((x) => x.pathname === key);
+    const r = b && await fetch(b.url, { cache: 'no-store' });
+    if (!r || !r.ok) throw e;
+    if ((await r.json()).save_id !== save_id) throw new SaveConflict();
+  }
+  return number + 1;
+}
+// Runs a change again, from reading to saving, when another save got in first. Nothing may be queued or sent before
+// the save inside it.
+export async function redo(run, tries = 8) {
+  for (let i = 1; ; i++) {
+    try { return await run(); } catch (e) {
+      if (!(e instanceof SaveConflict) || i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, Math.random() * 60 * i));
+    }
+  }
+}
+// The same for a whole route. Each try gets its own copy of the request, since a body can be read only once.
+export const redoing = (handler) => async (req, ctx) => {
+  try { return await redo(() => handler(req.clone(), ctx)); } catch (e) {
+    if (!(e instanceof SaveConflict)) throw e;
+    return json({ error: 'This changed several times just now. Nothing was saved. Try again.', reason: 'busy' }, 503);
+  }
+};
+// The version each job in hand was read from.
+const readFrom = new WeakMap();
 
 // Where a job's dashboard summary lives. The site owner's jobs keep the old index. Each account has its own,
 // so one account's activity never pushes another's jobs out of its feed.
@@ -26,7 +65,7 @@ export function summarize(j) {
     id: j.id, owner: j.owner || null, kind: j.kind, stage: j.stage, test: !!j.test, created_at: j.created_at, updated_at: j.updated_at,
     title: j.kind === 'buy' ? j.query : (L.title || I.name || ''), image_url: j.image_url || null,
     price: L.price ?? P.recommended ?? null, low: P.low ?? null, high: P.high ?? null, median: P.median ?? null,
-    listing_url: j.listing_url || null, question: j.question ? j.question.message : null,
+    listing_url: j.listing_url || null, marketplace_held: j.marketplace_held || undefined, question: j.question ? j.question.message : null,
     inquiries: inq.length, inquiries_drafted: inq.filter((q) => q.status === 'drafted').length,
     max_price: j.max_price ?? null, archived_at: j.archived_at || undefined, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
   };
@@ -43,21 +82,29 @@ async function forget(...prefixes) {
   const nc = await nextCache();
   for (const pre of prefixes) { try { nc.revalidateTag(tagOf(pre)); } catch (e) {} }
 }
-async function sharedList(pre, seconds) {
-  const run = async () => (await list({ prefix: pre, limit: 1000 })).blobs.map((b) => ({ url: b.url, pathname: b.pathname, uploadedAt: b.uploadedAt }));
+async function sharedList(pre, seconds, pages = 1) {
+  const run = async () => {
+    const all = []; let cursor;
+    for (let i = 0; i < pages; i++) {
+      const page = await list({ prefix: pre, limit: 1000, cursor });
+      all.push(...page.blobs.map((b) => ({ url: b.url, pathname: b.pathname, uploadedAt: b.uploadedAt })));
+      if (!page.hasMore) break;
+      cursor = page.cursor;
+    }
+    return all;
+  };
   const nc = await nextCache();
   return nc ? nc.unstable_cache(run, ['blob-list', pre], { revalidate: seconds, tags: [tagOf(pre)] })() : run();
 }
 
+// Records kept at one address, replaced as they change.
+const FIXED = { access: 'public', contentType: 'application/json', addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60 };
+// Throws SaveConflict when the job has changed since it was read. Call it inside redo or redoing.
 export async function saveJob(job) {
   job.updated_at = now();
-  const key = `${prefix(job.id)}v-${String(Date.now()).padStart(15, '0')}-${Math.random().toString(36).slice(2, 8)}.json`;
-  const opts = { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 };
-  await Promise.all([
-    put(key, JSON.stringify(job), opts),
-    // Lightweight index for the dashboard; never let it break a job write.
-    put(indexPath(job), JSON.stringify(summarize(job)), opts).catch(() => null),
-  ]);
+  readFrom.set(job, await saveNext(prefix(job.id), readFrom.get(job) || 0, job));
+  // Lightweight index for the dashboard; never let it break a job write. Only a save that got in may change it.
+  await put(indexPath(job), JSON.stringify(summarize(job)), FIXED).catch(() => null);
   await forget(prefix(job.id), indexPrefix(job.owner));
   return job;
 }
@@ -97,7 +144,8 @@ export async function getJob(id, { archived = false } = {}) {
   const latest = blobs[blobs.length - 1];
   const r = await fetch(latest.url, { cache: 'no-store' });
   if (!r.ok) return null;
-  const job = await r.json();
+  const job = unwrap(await r.json());
+  readFrom.set(job, numberOf(latest.pathname));
   if (blobs.length > 40) {
     try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {}
     await forget(prefix(id));
@@ -113,7 +161,7 @@ export async function getJobCached(id) {
   if (!blobs.length) return null;
   blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
   const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
-  const job = r.ok ? await r.json() : null;
+  const job = r.ok ? unwrap(await r.json()) : null;
   return job && job.archived_at ? null : job;
 }
 
@@ -145,13 +193,14 @@ export async function ownerSummaries({ archived = false } = {}) {
   return out.filter((j) => !j.owner);
 }
 // Archives one item, or brings it back. The job and its photos stay: only its old summary is taken away.
-export async function setArchived(summary, on) {
+export const setArchived = (summary, on) => redo(() => setArchivedOnce(summary, on));
+async function setArchivedOnce(summary, on) {
   const job = await getJob(summary.id, { archived: true });
   if (!job || job.owner) return false;
   if (on) job.archived_at = now(); else delete job.archived_at;
   addLog(job, on ? 'Archived by the site owner' : 'Restored by the site owner');
   // The new summary must be written before the old one goes, or the item would be lost from both lists.
-  await put(indexPath(job), JSON.stringify(summarize(job)), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+  await put(indexPath(job), JSON.stringify(summarize(job)), FIXED);
   await saveJob(job);
   await del(summary.index_url);
   await forget(indexPrefix(null));
@@ -216,9 +265,7 @@ const EV = /^[a-z_]{1,30}$/;
 // nonce: normally new each time. A retried create passes its own, so it can't queue the work twice.
 export async function indexPending(job, event, payload, nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)) {
   if (!EV.test(event)) throw new Error('bad event');
-  await put(`pending/${job.id}__${job.kind}__${event}__${nonce}.json`, JSON.stringify({ job_id: job.id, owner: job.owner || null, kind: job.kind, event, payload: payload ?? null, at: now() }), {
-    access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60,
-  });
+  await put(`pending/${job.id}__${job.kind}__${event}__${nonce}.json`, JSON.stringify({ job_id: job.id, owner: job.owner || null, kind: job.kind, event, payload: payload ?? null, at: now() }), FIXED);
   return nonce;
 }
 // Whether an item has any work waiting or being done.
@@ -229,11 +276,11 @@ export async function hasWork(id) {
 export async function listPending() {
   const { blobs } = await list({ prefix: 'pending/', limit: 1000 });
   const items = await Promise.all(blobs.map(async (b) => {
-    const m = b.pathname.match(/^pending\/([a-z0-9]+)__([a-z]+)__([a-z_]+)(?:__([a-z0-9]+))?\.json$/i);
+    const m = PENDING_NAME.exec(b.pathname);
     if (!m) return null;
     let payload = null; let owner = null;
     try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) { const body = await r.json(); payload = body.payload ?? null; owner = body.owner || null; } } catch (e) {}
-    return { job_id: m[1], owner, kind: m[2], event: m[3], key: m[4] || '', payload, at: b.uploadedAt };
+    return { job_id: m[2], owner, kind: m[3], event: m[4], key: m[5] || '', payload, at: b.uploadedAt };
   }));
   return items.filter(Boolean);
 }
@@ -248,7 +295,8 @@ export async function clearPending(id, event, key) {
 }
 // Which queued items one claim covers. With a key: exactly that item. Without one (the site owner's older
 // relay): every item of that event for the job, as before.
-export const PENDING_NAME = /^(pending|claimed)\/([a-z0-9]+)__([a-z]+)__([a-z_]+)(?:__([a-z0-9]+))?\.json$/i;
+// An event name has single underscores only, so a key made of letters alone is never read as part of it.
+export const PENDING_NAME = /^(pending|claimed)\/([a-z0-9]+)__([a-z]+)__([a-z]+(?:_[a-z]+)*)(?:__([a-z0-9]+))?\.json$/i;
 export function claimMatches(pathname, event, key) {
   const m = PENDING_NAME.exec(pathname);
   if (!m) return false;
@@ -272,7 +320,7 @@ export async function claimPending(id, event, key) {
     let body = null;
     try { const r = await fetch(b.url, { cache: 'no-store' }); if (r.ok) body = await r.json(); } catch (e) {}
     if (!body || !body.job_id) continue;
-    await put(b.pathname.replace(/^pending\//, 'claimed/'), JSON.stringify({ ...body, claimed_at: now() }), { access: 'public', contentType: 'application/json', addRandomSuffix: false, cacheControlMaxAge: 60 });
+    await put(b.pathname.replace(/^pending\//, 'claimed/'), JSON.stringify({ ...body, claimed_at: now() }), FIXED);
     const m = PENDING_NAME.exec(b.pathname);
     taken.push({ event: m[4], key: m[5] || '' });
     gone.push(b.url);
@@ -298,13 +346,20 @@ export async function listStalled(owner, nowMs = Date.now()) {
   }));
   return items.filter(Boolean).sort((a, b) => (a.claimed_at < b.claimed_at ? -1 : 1));
 }
-export async function queue(job, event, payload) {
-  if (job.test) { addLog(job, `Test job: "${event}" not queued for the worker`); await saveJob(job); return job; }
-  markPending(job, event, payload);
+export const queue = (job, event, payload) => queueAll(job, [[event, payload]]);
+// Several pieces of work at once. The job is saved once, before any bot is woken, so a fast bot's first report is
+// never overwritten by a second save.
+export async function queueAll(job, work) {
+  for (const [event, payload] of work) {
+    if (job.test) addLog(job, `Test job: "${event}" not queued for the worker`); else markPending(job, event, payload);
+  }
   await saveJob(job);
-  const key = await indexPending(job, event, payload);
-  // An account's Garry is woken right away. If that fails, the work is still waiting in /api/pending.
-  await wakeGarry(job, event, payload, key);
+  if (job.test) return job;
+  for (const [event, payload] of work) {
+    const key = await indexPending(job, event, payload);
+    // An account's Garry is woken right away. If that fails, the work is still waiting in /api/pending.
+    await wakeGarry(job, event, payload, key);
+  }
   return job;
 }
 export const isTest = (req, form) => req.headers.get('x-gst-test') === '1' || (form && String(form.get('test') || '') === '1');
@@ -321,6 +376,48 @@ export async function readLatest(prefixKey) {
   const r = await fetch(blobs[blobs.length - 1].url, { cache: 'no-store' });
   if (blobs.length > 40) { try { await del(blobs.slice(0, -5).map((b) => b.url)); } catch (e) {} await forget(prefixKey); }
   return r.ok ? r.json() : null;
+}
+// ---- folders of small records: <folder><id>/v-<number>.json, newest wins ----
+
+// The newest version and its number, straight from storage, for code about to change it. The value is null only when
+// there is none: if it is there and can't be read, this throws, so a change is never made on top of nothing.
+export async function readNewest(prefixKey) {
+  const { blobs } = await list({ prefix: prefixKey, limit: 1000 });
+  if (!blobs.length) return { value: null, number: 0 };
+  const newest = blobs.reduce((a, b) => (a.pathname > b.pathname ? a : b));
+  const r = await fetch(newest.url, { cache: 'no-store' });
+  if (!r.ok) throw new Error('could not read the newest version');
+  return { value: unwrap(await r.json()), number: numberOf(newest.pathname) };
+}
+// Saves a new version over the one with this number and clears out old ones. The last few are kept, for a page still
+// reading one, and so a slow save based on one of them still finds its number taken.
+export async function saveNewest(folder, sub, obj, number) {
+  await saveNext(`${folder}${sub}`, number, obj);
+  await forget(folder);
+  try {
+    const { blobs } = await list({ prefix: `${folder}${sub}`, limit: 1000 });
+    const old = blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1)).slice(0, -5).map((b) => b.url);
+    if (old.length) await del(old);
+  } catch (e) {}
+}
+// Reads, changes and saves one record, again if someone else saved it meanwhile. change gets the old value or null, and
+// may return null to leave it alone. dry works out the answer without saving.
+export const changeNewest = (folder, sub, change, { dry = false } = {}) => redo(async () => {
+  const { value, number } = await readNewest(`${folder}${sub}`); const next = change(value);
+  if (next && !dry) await saveNewest(folder, sub, next, number);
+  return next;
+});
+// The newest version of every record in a folder, most recently changed first, up to 400 records.
+export async function listNewest(folder) {
+  const newest = new Map();
+  for (const b of await sharedList(folder, 60, 5)) {
+    const sub = b.pathname.slice(folder.length).split('/')[0]; const had = newest.get(sub);
+    if (!had || b.pathname > had.pathname) newest.set(sub, b);
+  }
+  const top = [...newest.values()].sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)).slice(0, 400);
+  const out = [];
+  for (let i = 0; i < top.length; i += 25) out.push(...await Promise.all(top.slice(i, i + 25).map(async (b) => { try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? unwrap(await r.json()) : null; } catch (e) { return null; } })));
+  return out.filter(Boolean);
 }
 // Approving a listing or sending a buyer reply acts on the owner's Facebook account, so it needs the owner key.
 // GS_OWNER_KEY, or GS_LEDGER_KEY when that is the only one set. With no key on the server, nothing can be approved.

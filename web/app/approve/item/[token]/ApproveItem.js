@@ -4,26 +4,27 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import ChannelPicker, { startingChoice } from '@/components/ChannelPicker';
+import Approved from './Approved';
 
 const Field = ({ label, children }) => <label className="grid gap-1.5 text-sm font-medium">{label}{children}</label>;
 
-export default function ApproveItem({ token, id, images, draft, range, comps }) {
+export default function ApproveItem({ token, id, images, draft, range, comps, channels, avoid }) {
   const [f, setF] = useState({ ...draft, price: draft.price === null ? '' : String(draft.price), spot: '', times: '' });
-  const [busy, setBusy] = useState(false); const [done, setDone] = useState(false); const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false); const [done, setDone] = useState(null); const [err, setErr] = useState('');
+  const [places, setPlaces] = useState(startingChoice(channels)); const toMarketplace = !channels.length || places.includes('facebook_marketplace');
   const set = (k) => (e) => setF({ ...f, [k]: k === 'price' ? e.target.value.replace(/[^0-9.]/g, '') : e.target.value });
-  const price = Number(f.price); const ready = f.title.trim() && f.price !== '' && Number.isFinite(price);
+  const price = Number(f.price); const ready = (!channels.length || places.length > 0) && f.title.trim() && f.price !== '' && Number.isFinite(price);
   async function approve(e) {
     e.preventDefault(); setBusy(true); setErr('');
     try {
-      const r = await fetch(`/api/jobs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve_token: token, price, listing: { title: f.title, description: f.description, condition: f.condition, category: f.category }, ...(f.spot || f.times ? { pickup: { spot: f.spot, times: f.times } } : {}) }) });
+      const r = await fetch(`/api/jobs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve_token: token, price, ...(channels.length ? { channels: places } : {}), listing: { title: f.title, description: f.description, condition: f.condition, category: f.category }, ...(f.spot || f.times ? { pickup: { spot: f.spot, times: f.times } } : {}) }) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok) { setDone(true); window.scrollTo(0, 0); return; }
+      if (r.ok) { setDone(j); window.scrollTo(0, 0); return; }
       setErr(j.error || 'Could not approve. Try again.');
     } catch (x) { setErr('Could not approve. Check your connection and try again.'); } finally { setBusy(false); }
   }
-  if (done) return <Card className="mx-auto max-w-md border-border/60 p-8" data-field="approved"><h1 className="!text-3xl !font-semibold !tracking-tight">Approved at ${price}</h1>
-    <p className="mt-3 text-muted-foreground">Garry will post it from your Facebook now.</p>
-    <Button asChild size="lg" variant="secondary" className="mt-8 w-full"><a href={`/job/${id}`}>Watch it go live</a></Button></Card>;
+  if (done) return <Approved job={done} token={token} />;
   return <form onSubmit={approve} className="mx-auto max-w-3xl">
     <h1 className="!text-3xl !font-semibold !tracking-tight md:!text-4xl">Ready to post?</h1>
     <p className="mt-2 text-muted-foreground">Check the draft and change anything you like. Nothing is posted until you press Approve.</p>
@@ -40,8 +41,9 @@ export default function ApproveItem({ token, id, images, draft, range, comps }) 
         <Field label="Pickup times (optional)"><Input value={f.times} onChange={set('times')} maxLength={200} placeholder="Weekdays after 6" /></Field>
       </div>
     </Card>
+    {channels.length > 0 && <Card className="mt-4 border-border/60 p-5 md:p-6"><ChannelPicker channels={channels} avoid={avoid} value={places} onChange={setPlaces} /></Card>}
     {err && <p role="alert" className="mt-4 text-sm text-red-400">{err}</p>}
-    <Button type="submit" size="lg" variant="brand" className="mt-6 w-full" disabled={busy || !ready} data-action="approve">{busy ? 'Approving...' : 'Approve & post'}</Button>
-    <p className="mt-3 text-center text-xs text-muted-foreground">Garry posts it on Facebook Marketplace from your own account.</p>
+    <Button type="submit" size="lg" variant="brand" className="mt-6 w-full" disabled={busy || !ready} data-action="approve">{busy ? 'Approving...' : toMarketplace ? 'Approve & post' : 'Approve listing'}</Button>
+    <p className="mt-3 text-center text-xs text-muted-foreground">{toMarketplace ? 'Garry posts it on Facebook Marketplace from your own account.' : 'Nothing is posted yet. You approve each place next.'}</p>
   </form>;
 }

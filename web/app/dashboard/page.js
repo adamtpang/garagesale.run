@@ -26,6 +26,7 @@ function action(j) {
   if (j.stage === 'awaiting_approval') return [`Approve at ${$(j.price)}`, 'go'];
   if (j.inquiries_drafted > 0) return ['Reply to buyer', 'go'];
   if (j.stage === 'live') return [`Live, ${j.inquiries || 0} message${j.inquiries === 1 ? '' : 's'}`, 'ok'];
+  if (j.marketplace_held) return ['Approved, pick where to post', 'go'];
   if (j.stage === 'approved' || j.stage === 'posting') return ['Posting now', 'ok'];
   return ['Agent working', 'dim'];
 }
