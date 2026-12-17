@@ -9,7 +9,7 @@ import Approved from './Approved';
 
 const Field = ({ label, children }) => <label className="grid gap-1.5 text-sm font-medium">{label}{children}</label>;
 
-export default function ApproveItem({ token, id, images, draft, range, comps, channels }) {
+export default function ApproveItem({ token, id, images, draft, range, comps, channels, avoid }) {
   const [f, setF] = useState({ ...draft, price: draft.price === null ? '' : String(draft.price), spot: '', times: '' });
   const [busy, setBusy] = useState(false); const [done, setDone] = useState(null); const [err, setErr] = useState('');
   const [places, setPlaces] = useState(startingChoice(channels)); const toMarketplace = !channels.length || places.includes('facebook_marketplace');
@@ -41,7 +41,7 @@ export default function ApproveItem({ token, id, images, draft, range, comps, ch
         <Field label="Pickup times (optional)"><Input value={f.times} onChange={set('times')} maxLength={200} placeholder="Weekdays after 6" /></Field>
       </div>
     </Card>
-    {channels.length > 0 && <Card className="mt-4 border-border/60 p-5 md:p-6"><ChannelPicker channels={channels} value={places} onChange={setPlaces} /></Card>}
+    {channels.length > 0 && <Card className="mt-4 border-border/60 p-5 md:p-6"><ChannelPicker channels={channels} avoid={avoid} value={places} onChange={setPlaces} /></Card>}
     {err && <p role="alert" className="mt-4 text-sm text-red-400">{err}</p>}
     <Button type="submit" size="lg" variant="brand" className="mt-6 w-full" disabled={busy || !ready} data-action="approve">{busy ? 'Approving...' : toMarketplace ? 'Approve & post' : 'Approve listing'}</Button>
     <p className="mt-3 text-center text-xs text-muted-foreground">{toMarketplace ? 'Garry posts it on Facebook Marketplace from your own account.' : 'Nothing is posted yet. You approve each place next.'}</p>

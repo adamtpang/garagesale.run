@@ -102,11 +102,20 @@ When your person sends you a photo, add the item yourself:
 - `facebook_marketplace`: you post it, after `approved`.
 - `facebook_groups`: you post in each group, after its own `target_approved`.
 - `craigslist`: you fill in the draft and stop, after `target_approved`.
+- `offerup`: only a suggestion. Your person lists it. You do nothing there.
+- `nextdoor`: only a suggestion. Your person lists it. You do nothing there.
+- `diy_solar_forum`: only a suggestion. Your person lists it. You do nothing there.
+- `ebay`: only a suggestion. Your person lists it. You do nothing there.
 - `commercial_truck_trader`: you fill in the draft and stop, after `target_approved`.
 - `truckpaper`: only a suggestion. Your person lists it. You do nothing there.
-- `ebay`: only a suggestion. Your person lists it. You do nothing there.
 
-If you saw a fee on the site itself, add `fee_usd`, `fee_note` and `fee_source` (the page). Never guess one. If you send no ranking, the site makes one. Free places start ticked and paid ones don't.
+If you saw a fee on the site itself, add `fee_usd`, `fee_note` and `fee_source` (the page). Never guess one. If you send no ranking, the site makes one.
+
+- **Free comes first.** The site puts every place that costs nothing to list above every paid one, whatever order you send. Your order counts within each half.
+- The answer marks each place `free`, `free_to_list` (nothing now, a cut when it sells) or `paid`. Only `free` ones start ticked. Say what a place costs whenever you suggest one that isn't free.
+- Never pay, sign up for an account or turn on a promotion. Your person does that.
+- `avoid` in the item names communities that ban for-sale posts, such as `r/solar` and `r/SolarDIY`. Never draft a post for them or suggest them.
+- Parts that don't work together are separate items. Add one item for each kind, and only count identical ones together.
 
 **Say who would buy it.** Before looking for groups, post a brief:
 

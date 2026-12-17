@@ -1,7 +1,7 @@
 import { botPrincipal, canWork, sha } from '../../../../../lib/accounts';
 import { getJob, saveJob, addLog, json } from '../../../../../lib/store';
 import { isApproved, skipsApproval, undoesApproval } from '../../../../../lib/newJob';
-import { findTarget, followStage, marketplaceStop, readChannels, recommendChannels, reportTarget } from '../../../../../lib/channels';
+import { findTarget, followStage, marketplaceStop, placesToAvoid, readChannels, recommendChannels, reportTarget } from '../../../../../lib/channels';
 import { historyReady, noteOutcome, saveReports } from '../../../../../lib/groupStore';
 import { MAX_GROUPS, readBrief, readSlate } from '../../../../../lib/slate';
 import { approveLink, originOf } from '../../../../../lib/tokens';
@@ -92,6 +92,8 @@ export async function POST(req, { params }) {
     return json({ error: 'unknown type' }, 400);
   }
   if (moving === 'awaiting_approval' && job.kind === 'sell' && !job.channels) job.channels = recommendChannels(job);
+  // Worked out again each time, since the title can change.
+  if (job.channels) job.avoid = placesToAvoid(job);
   followStage(job);
   await saveJob(job);
   if (outcome) await noteOutcome(job, ...outcome);

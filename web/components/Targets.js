@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+import { Avoid, Cost, FeeNote } from './ChannelPicker';
 import { ownerFetch } from '../lib/ownerKey';
 import { sameOpening, strayPrices } from '../lib/postCheck';
 import { nextGroupAt, nextWaiting } from '../lib/pacing';
@@ -43,12 +44,12 @@ export default function Targets({ job, token, onJob }) {
   const chip = (t) => SAY[t.state] && <Badge variant={SAY[t.state][1]}>{SAY[t.state][0]}</Badge>;
 
   const place = (c) => <Card key={c.id} id={c.id}>
-    <div className="flex flex-wrap items-center gap-2"><b className="font-semibold">{c.name}</b>{chip(c)}{c.paid && <Badge variant="warn">{c.fee && c.fee.usd ? `About $${c.fee.usd}` : 'Paid'}</Badge>}</div>
-    <p className="mt-1 text-sm text-muted-foreground">{c.reason}{c.paid && c.fee && c.fee.note ? ` ${c.fee.note}` : ''}</p>
+    <div className="flex flex-wrap items-center gap-2"><b className="font-semibold">{c.name}</b>{chip(c)}<Cost c={c} /></div>
+    <p className="mt-1 text-sm text-muted-foreground">{c.reason}</p><FeeNote c={c} />
     {c.mode === 'listing' && <button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Approving...' : 'Approve & post to Marketplace'}</button>}
     {c.mode === 'fill' && (c.state === 'proposed' || c.state === 'failed') && <>{c.problem && <p className="mt-2 text-sm text-amber-400">{c.problem}</p>}<button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Asking...' : c.state === 'failed' ? 'Try filling it again' : 'Fill draft'}</button><p className="mt-2 text-xs text-muted-foreground">Garry fills in the form and stops. You review it, pay any fee, and publish.</p></>}
     {c.mode === 'fill' && c.state === 'draft_ready' && <p className="mt-3 text-sm" data-field="stopped-at">Stopped at: <b>{c.stopped_at}</b>. Open Garry's browser to review it, pay if needed, and publish it yourself.</p>}
-    {c.mode === 'suggest' && <a className={`${LINK} mt-3`} href={{ ebay: 'https://www.ebay.com/sl/sell', truckpaper: 'https://www.truckpaper.com/listinginput' }[c.id]} target="_blank" rel="noreferrer">Open {c.name}</a>}
+    {c.mode === 'suggest' && <a className={`${LINK} mt-3`} href={c.url} target="_blank" rel="noreferrer">Open {c.name}</a>}
     {problem(c.id)}
   </Card>;
 
@@ -113,5 +114,6 @@ export default function Targets({ job, token, onJob }) {
       {waitingGroups && <p className="text-sm text-muted-foreground" data-field="finding-groups">Garry is looking for Facebook groups that fit. They show up here.</p>}
       {groupsOn && slate()}{shown.map(place)}{sold}
       {rest.length > 0 && <details><summary className="cursor-pointer text-sm text-muted-foreground">Places you left out ({rest.length})</summary><div className="mt-3 grid gap-3">{rest.filter((c) => c.id !== 'facebook_groups').map(place)}{rest.some((c) => c.id === 'facebook_groups') && slate()}</div></details>}
+      <Avoid places={job.avoid} />
     </div></section>;
 }

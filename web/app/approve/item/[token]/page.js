@@ -23,7 +23,7 @@ export default async function Page({ params }) {
   else {
     const L = (job.results && job.results.listing) || {}; const P = (job.results && job.results.price) || {}; const I = (job.results && job.results.identification) || {};
     const images = (Array.isArray(job.images) && job.images.length ? job.images : [job.image_url]).filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
-    body = <ApproveItem token={params.token} id={job.id} images={images} draft={{ title: String(L.title || I.name || ''), description: String(L.description || ''), condition: String(L.condition || I.condition || ''), category: String(L.category || ''), price: num(L.price ?? P.recommended) }} range={{ low: num(P.low), high: num(P.high) }} comps={Array.isArray(job.results && job.results.comps) ? job.results.comps.length : 0} channels={Array.isArray(job.channels) ? job.channels : []} />;
+    body = <ApproveItem token={params.token} id={job.id} images={images} draft={{ title: String(L.title || I.name || ''), description: String(L.description || ''), condition: String(L.condition || I.condition || ''), category: String(L.category || ''), price: num(L.price ?? P.recommended) }} range={{ low: num(P.low), high: num(P.high) }} comps={Array.isArray(job.results && job.results.comps) ? job.results.comps.length : 0} channels={Array.isArray(job.channels) ? job.channels : []} avoid={job.avoid} />;
   }
   return <main className="wrap py-10 md:py-16">{body}</main>;
 }

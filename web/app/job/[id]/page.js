@@ -227,7 +227,7 @@ export default function JobPage({ params }) {
             <input className="field" value={spot} onChange={(e) => setSpot(e.target.value)} placeholder="Pickup spot: a public spot near you, like a coffee shop" aria-label="Pickup spot" />
             <input className="field" value={times} onChange={(e) => setTimes(e.target.value)} placeholder="Available times, e.g. weekdays after 6" aria-label="Available times" />
           </div>
-          {job.channels && <div style={{ margin: '4px 0 16px' }}><ChannelPicker channels={job.channels} value={picked} onChange={setPlaces} /></div>}
+          {job.channels && <div style={{ margin: '4px 0 16px' }}><ChannelPicker channels={job.channels} avoid={job.avoid} value={picked} onChange={setPlaces} /></div>}
           <div className="arow">
             <input className="field pricef" inputMode="decimal" value={price} onChange={(e) => { priceTouched.current = true; setPrice(e.target.value.replace(/[^0-9.]/g, '')); }} aria-label="Price" placeholder="$" />
             <button className="pill blue big" onClick={approve} disabled={approving || (!!job.channels && !picked.length)}>{approving ? 'Approving...' : toMarketplace ? 'Approve & post' : 'Approve listing'}</button>

@@ -8,17 +8,35 @@ import { nextGroupAt, nextWaiting } from './pacing.js';
 
 // mode: listing (the normal Marketplace flow), groups (each group approved on its own), fill (Garry fills in the
 // form and stops before paying or publishing), suggest (only a recommendation).
-// Fees are ones the site itself publishes, with where and when that was read. No published price means no number.
 const CHECKED = '2026-12-16';
 export const CHANNELS = {
   facebook_marketplace: { name: 'Facebook Marketplace', mode: 'listing', url: 'https://www.facebook.com/marketplace/create' },
   facebook_groups: { name: 'Facebook Groups', mode: 'groups', url: 'https://www.facebook.com/groups' },
   craigslist: { name: 'Craigslist', mode: 'fill', url: 'https://post.craigslist.org' },
-  commercial_truck_trader: { name: 'Commercial Truck Trader', mode: 'fill', paid: true, url: 'https://www.commercialtrucktrader.com/sell', fee: { usd: null, note: 'Paid packages. The price is shown before you pay.', source: 'https://www.commercialtrucktrader.com/sell', checked: CHECKED } },
-  truckpaper: { name: 'TruckPaper', mode: 'suggest', paid: true, url: 'https://www.truckpaper.com/listinginput', fee: { usd: null, note: 'They quote a price when you list.', source: 'https://www.truckpaper.com/listinginput', checked: CHECKED } },
-  ebay: { name: 'eBay', mode: 'suggest', paid: true, url: 'https://www.ebay.com/sl/sell', fee: { usd: null, note: 'Free to list for most sellers, then a fee when it sells.', source: 'https://www.ebay.com/sellercenter/selling/start-selling-on-ebay/seller-fees', checked: CHECKED } },
+  offerup: { name: 'OfferUp', mode: 'suggest', url: 'https://offerup.com' },
+  nextdoor: { name: 'Nextdoor', mode: 'suggest', url: 'https://nextdoor.com/for_sale_and_free/' },
+  diy_solar_forum: { name: 'DIY Solar Forum', mode: 'suggest', url: 'https://diysolarforum.com/categories/marketplace.38/' },
+  ebay: { name: 'eBay', mode: 'suggest', url: 'https://www.ebay.com/sl/sell' },
+  commercial_truck_trader: { name: 'Commercial Truck Trader', mode: 'fill', url: 'https://www.commercialtrucktrader.com/sell' },
+  truckpaper: { name: 'TruckPaper', mode: 'suggest', url: 'https://www.truckpaper.com/listinginput' },
 };
-const CRAIGSLIST_VEHICLE_FEE = { usd: 5, note: '$5 for a car, truck, RV or motorcycle from its owner, in the US.', source: 'https://www.craigslist.org/about/help/posting_fees', checked: CHECKED };
+// What a place costs for this item: free, free_to_list (nothing now, a cut when it sells) or paid (before it is up).
+// Every fee is one the site itself publishes, with the page it was read on. No published price means no number.
+function costOf(id, { kind, dealer, price, trailer }) {
+  const vehicle = kind === 'vehicle' || kind === 'commercial_vehicle';
+  const say = (cost, usd, note, source) => ({ cost, fee: { usd, note, source, checked: CHECKED } });
+  const CL = 'https://www.craigslist.org/about/help/posting_fees';
+  if (id === 'craigslist' && dealer) return say('paid', 5, '$5 for each dealer post in the US.', CL);
+  if (id === 'craigslist' && vehicle && !trailer) return say('paid', 5, '$5 for a car, truck, RV or motorcycle from its owner, in the US.', CL);
+  if (id === 'offerup') return say('free', 0, `No fee or commission when you sell in person.${vehicle && !trailer ? ' One free car or truck listing a month.' : ''}`, vehicle && !trailer ? 'https://help.offerup.com/hc/en-us/articles/13072929390228-About-free-listing-limits' : 'https://help.offerup.com/hc/en-us/articles/360031989092-What-is-OfferUp');
+  if (id === 'ebay' && vehicle) return say('paid', price === null ? null : price > 15000 ? 79 : 34, 'Vehicles cost $34 to list, or $79 when the price is over $15,000. Not refundable.', 'https://www.ebay.com/help/selling/fees-credits-invoices/motors-fees?id=4127');
+  if (id === 'ebay') return say('free_to_list', 0, 'Free to list. When it sells, eBay takes 13.6% in most categories, plus a small fee per order.', 'https://www.ebay.com/help/selling/fees-credits-invoices/selling-fees?id=4822');
+  if (id === 'commercial_truck_trader') return say('paid', null, 'Paid packages. The price is shown before you pay.', 'https://www.commercialtrucktrader.com/sell');
+  if (id === 'truckpaper') return say('paid', null, 'They quote a price when you list.', 'https://www.truckpaper.com/listinginput');
+  if (id === 'nextdoor') return say('free', 0, 'Its help pages mention no fee to list.', 'https://help.nextdoor.com/s/article/Guideline-3-6-For-Sale-and-Free?language=en_US');
+  if (id === 'diy_solar_forum') return say('free', 0, 'Its marketplace page mentions no fee to list.', 'https://diysolarforum.com/categories/marketplace.38/');
+  return { cost: 'free', fee: null };
+}
 
 const COMMERCIAL = /\b(box truck|semi|tractor[- ]trailer|day ?cab|sleeper cab|dump truck|flat ?bed|reefer|step ?van|cargo van|bucket truck|tow truck|cutaway|commercial truck|work truck|freightliner|peterbilt|kenworth|isuzu np|e-?350|e-?450|f-?[4-7]50|utility trailer|enclosed trailer)\b/i;
 const VEHICLE = /\b(car|truck|pickup|suv|sedan|coupe|van|minivan|motorcycle|rv|camper|motorhome|vehicle)\b/i;
@@ -27,49 +45,62 @@ const SHIPS = /\b(camera|lens|phone|iphone|laptop|macbook|headset|headphones|con
 const num = (v) => { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null; };
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-// What kind of item it is, from what Garry worked out about it.
+const words = (job) => { const R = job.results || {}; const L = R.listing || {}; const I = R.identification || {}; return [L.title, L.category, I.name, I.category].filter(Boolean).join(' '); };
+// What kind of item it is, from what Garry worked out about it. The brief decides whether it ships, once there is one.
 export function itemKind(job) {
-  const R = job.results || {}; const L = R.listing || {}; const I = R.identification || {};
-  const s = [L.title, L.category, I.name, I.category].filter(Boolean).join(' ');
+  const s = words(job); const ships = (job.brief || {}).ship_class;
+  if (ships === 'shippable') return 'ships_well';
   if (COMMERCIAL.test(s) && !NOT_VEHICLE.test(s)) return 'commercial_vehicle';
   if (VEHICLE.test(s) && !NOT_VEHICLE.test(s)) return 'vehicle';
-  return SHIPS.test(s) ? 'ships_well' : 'local';
+  return ships !== 'local_only' && SHIPS.test(s) ? 'ships_well' : 'local';
 }
 
-function entry(id, rank, reason, kind, more = {}) {
-  const c = CHANNELS[id];
-  const fee = id === 'craigslist' && kind !== 'local' && kind !== 'ships_well' ? CRAIGSLIST_VEHICLE_FEE : c.fee || null;
-  const paid = !!c.paid || !!fee || !!more.paid;
-  return { id, name: c.name, mode: c.mode, rank, reason, paid, fee: more.fee || fee, selected: !paid, state: 'proposed' };
+const SOLAR = /\b(solar|powerwall|photovoltaic|neurio|enphase|solaredge|micro ?inverter|hybrid inverter|tesla gateway)\b/i;
+// Communities where buyers are but for-sale posts are banned. They are shown so nobody tries them, and they are never
+// in the list of places, so nothing can be ticked, drafted or approved there.
+const NO_SALES = [['r/solar', 'https://www.reddit.com/r/solar/'], ['r/SolarDIY', 'https://www.reddit.com/r/SolarDIY/']];
+export const placesToAvoid = (job) => (SOLAR.test(words(job)) ? NO_SALES.map(([name, url]) => ({ name, url, why: "It doesn't allow for-sale posts." })) : []);
+
+const about = (job) => { const R = job.results || {}; return { kind: itemKind(job), dealer: (job.brief || {}).dealer === true, price: num(job.approved_price) ?? num((R.listing || {}).price) ?? num((R.price || {}).recommended), trailer: /\b(utility|enclosed) trailer\b/i.test(words(job)) }; };
+function entry(id, reason, item, more = {}) {
+  const c = CHANNELS[id]; const own = costOf(id, item); const cost = more.paid ? 'paid' : own.cost;
+  return { id, name: c.name, mode: c.mode, url: c.url, reason, cost, paid: cost === 'paid', fee: more.fee || own.fee, selected: cost === 'free', state: 'proposed' };
 }
+// Marketplace first, then everything that costs nothing to list, then paid places. Otherwise the order it came in.
+const tier = (c) => (c.id === 'facebook_marketplace' ? 0 : c.paid ? 2 : 1);
+const freeFirst = (list) => [...list].sort((a, b) => tier(a) - tier(b)).map((c, i) => ({ ...c, rank: i + 1 }));
 
 // A ranked list for an item. Used when Garry hasn't ranked the places itself.
 export function recommendChannels(job) {
-  const R = job.results || {}; const kind = itemKind(job);
-  const price = num((R.listing || {}).price) ?? num((R.price || {}).recommended);
+  const item = about(job); const { kind, dealer, price } = item;
   const near = text(job.location, 60) ? ` near ${text(job.location, 60)}` : ' near you';
   const list = [['facebook_marketplace', `Free, and where most local buyers look${near}.`]];
+  // Nextdoor and the solar forum are for private sellers only.
+  const nextdoor = () => { if (!dealer) list.push(['nextdoor', 'Neighbors close enough to come and get it. Personal items only, no resellers.']); };
+  const forum = () => { if (SOLAR.test(words(job)) && !dealer) list.push(['diy_solar_forum', 'Its marketplace is for people selling spare solar gear. Individuals only.']); };
   if (kind === 'commercial_vehicle') {
-    list.push(['facebook_groups', `Truck and contractor groups${near} reach people already looking for one.`]);
-    list.push(['craigslist', 'Small businesses and contractors still search here for work trucks.']);
-    list.push(['commercial_truck_trader', 'Buyers here are shopping only for commercial trucks.']);
+    list.push(['facebook_groups', `Truck and contractor groups${near} reach people already looking for one.`], ['offerup', 'Local buyers who pay in person.']); nextdoor();
+    list.push(['craigslist', 'Small businesses and contractors still search here for work trucks.'], ['commercial_truck_trader', 'Buyers here are shopping only for commercial trucks.']);
     if (price === null || price >= 15000) list.push(['truckpaper', 'Reaches fleets and dealers, which suits a higher price.']);
+    list.push(['ebay', 'Reaches buyers across the country who will travel for the right truck.']);
   } else if (kind === 'vehicle') {
-    list.push(['craigslist', 'Many private vehicle buyers search here.'], ['facebook_groups', `Local vehicle groups${near} often allow sales posts.`]);
+    list.push(['facebook_groups', `Local vehicle groups${near} often allow sales posts.`], ['offerup', 'Local buyers who pay in person.']); nextdoor();
+    list.push(['craigslist', 'Many private vehicle buyers search here.'], ['ebay', 'Reaches buyers across the country who will travel for the right one.']);
   } else if (kind === 'ships_well') {
     if (price === null || price >= 40) list.push(['ebay', 'Easy to ship, so buyers across the country can pay more than local ones.']);
-    list.push(['facebook_groups', 'Hobby and buy-sell groups reach people who know what it is worth.'], ['craigslist', 'Free, with more local buyers.']);
+    list.push(['facebook_groups', 'Hobby and buy-sell groups reach people who know what it is worth.']);
+    forum(); list.push(['offerup', 'Local buyers who pay in person. It no longer ships.'], ['craigslist', 'More local buyers.']);
   } else {
-    list.push(['craigslist', 'Free, with more local buyers for something picked up in person.'], ['facebook_groups', `Neighborhood buy-sell groups${near} are good for pickup items.`]);
+    list.push(['facebook_groups', `Neighborhood buy-sell groups${near} are good for pickup items.`]); forum(); list.push(['craigslist', 'More local buyers for something picked up in person.'], ['offerup', 'Local buyers who pay in person.']); nextdoor();
   }
-  return list.map(([id, reason], i) => entry(id, i + 1, reason, kind));
+  return freeFirst(list.map(([id, reason]) => entry(id, reason, item)));
 }
 
-// Garry's own ranking. The order it sends is the rank. It can call a free place paid, never a paid one free, and
-// a price is kept only with the page it was read on.
+// Garry's own ranking. Its order counts within the free places and within the paid ones. It can call a free place
+// paid, never a paid one free, and a price is kept only with the page it was read on.
 export function readChannels(job, raw) {
   if (!Array.isArray(raw) || !raw.length) return { error: 'channels must be a list, best place first.', hint: `Each needs an id and a reason. Known ids: ${Object.keys(CHANNELS).join(', ')}.` };
-  const kind = itemKind(job); const before = new Map((job.channels || []).map((c) => [c.id, c])); const out = []; const seen = new Set();
+  const item = about(job); const before = new Map((job.channels || []).map((c) => [c.id, c])); const out = []; const seen = new Set();
   for (const c of raw.slice(0, 12)) {
     const id = c && String(c.id);
     if (!Object.hasOwn(CHANNELS, id)) return { error: `There is no channel called ${text(id, 40)}.`, hint: `Use one of: ${Object.keys(CHANNELS).join(', ')}.` };
@@ -79,15 +110,15 @@ export function readChannels(job, raw) {
     seen.add(id);
     const usd = num(c.fee_usd); const source = /^https:\/\/\S{4,500}$/.test(String(c.fee_source || '')) ? String(c.fee_source) : '';
     const fee = usd !== null && usd >= 0 && source ? { usd, note: text(c.fee_note, 200) || `About $${usd}.`, source, checked: new Date().toISOString().slice(0, 10) } : undefined;
-    const next = entry(id, out.length + 1, reason, kind, { paid: c.paid === true || (fee && fee.usd > 0), fee });
+    const next = entry(id, reason, item, { paid: c.paid === true || (fee && fee.usd > 0), fee });
     const old = before.get(id);
     // What the person chose, and how far it got, is never changed by a new ranking.
-    out.push(old && (old.state !== 'proposed' || old.chosen) ? { ...old, rank: next.rank, reason } : next);
+    out.push(old && (old.state !== 'proposed' || old.chosen) ? { ...old, reason, cost: next.cost, paid: next.paid, fee: next.fee } : next);
   }
   // Marketplace is the place the Approve button is about, and a place already under way can't drop off the list.
-  for (const old of before.values()) if (!seen.has(old.id) && old.state !== 'proposed') { seen.add(old.id); out.push({ ...old, rank: out.length + 1 }); }
-  if (!seen.has('facebook_marketplace')) out.push(entry('facebook_marketplace', out.length + 1, 'Free, and where most local buyers look.', kind));
-  return { channels: out };
+  for (const old of before.values()) if (!seen.has(old.id) && old.state !== 'proposed') { seen.add(old.id); out.push(old); }
+  if (!seen.has('facebook_marketplace')) out.push(entry('facebook_marketplace', 'Free, and where most local buyers look.', item));
+  return { channels: freeFirst(out) };
 }
 
 const GROUP_URL = /^https:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/([A-Za-z0-9._-]{2,80})\/?(?:[?#].*)?$/;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PENDING_NAME } from './store.js';
 import { strayPrices } from './postCheck.js';
-import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, readChannels, recommendChannels, releaseNext, reportTarget } from './channels.js';
+import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, placesToAvoid, readChannels, recommendChannels, releaseNext, reportTarget } from './channels.js';
 import { nextGroupAt } from './pacing.js';
 
 const AT = '2026-12-16T18:00:00.000Z';
@@ -24,35 +24,75 @@ test('the ranking depends on the item, and each place says why and whether it is
   assert.equal(itemKind(item('Toy dump truck', 10)), 'local');
   assert.equal(itemKind(item('Sony camera', 900)), 'ships_well');
   const ids = (j) => recommendChannels(j).map((c) => c.id);
-  assert.deepEqual(ids(truck()), ['facebook_marketplace', 'facebook_groups', 'craigslist', 'commercial_truck_trader', 'truckpaper']);
+  assert.deepEqual(ids(truck()), ['facebook_marketplace', 'facebook_groups', 'offerup', 'nextdoor', 'craigslist', 'commercial_truck_trader', 'truckpaper', 'ebay']);
   assert.ok(!ids(item('Old box truck', 4000)).includes('truckpaper'), 'a cheap truck skips the dealer site');
   assert.ok(ids(item('Sony camera', 900)).includes('ebay'));
   assert.ok(!ids(item('Wooden desk', 60)).includes('commercial_truck_trader'));
   for (const c of recommendChannels(truck())) { assert.ok(c.reason && !/\n/.test(c.reason)); assert.equal(typeof c.paid, 'boolean'); assert.equal(c.state, 'proposed'); }
-  assert.deepEqual(recommendChannels(truck()).map((c) => c.rank), [1, 2, 3, 4, 5]);
+  assert.deepEqual(recommendChannels(truck()).map((c) => c.rank), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test('free places start ticked, paid ones do not, and every fee names its source', () => {
   for (const j of [truck(), item('Wooden desk', 60), item('Sony camera', 900), item('2012 Honda Civic sedan', 6000)]) {
     for (const c of recommendChannels(j)) {
-      assert.equal(c.selected, !c.paid, c.id);
-      if (c.paid) { assert.ok(c.fee.note); assert.match(c.fee.source, /^https:/); }
+      assert.equal(c.selected, c.cost === 'free', c.id); assert.equal(c.paid, c.cost === 'paid', c.id);
+      if (c.cost !== 'free') { assert.ok(c.fee.note); assert.match(c.fee.source, /^https:/); }
     }
   }
   assert.equal(at({ channels: recommendChannels(truck()) }, 'craigslist').fee.usd, 5);
   assert.equal(at({ channels: recommendChannels(item('Wooden desk', 60)) }, 'craigslist').paid, false);
-  assert.equal(CHANNELS.commercial_truck_trader.fee.usd, null, 'no published price, so no number');
+  assert.equal(at({ channels: recommendChannels(truck()) }, 'commercial_truck_trader').fee.usd, null, 'no published price, so no number');
 });
 
 test("Garry's own ranking is checked, and can't approve anything or make a paid place free", () => {
   const r = readChannels(truck(), [{ id: 'commercial_truck_trader', reason: 'Truck buyers.', paid: false, approved_at: AT, state: 'posted', selected: true }, { id: 'facebook_marketplace', reason: 'Local.' }]);
-  assert.deepEqual(r.channels.map((c) => c.id), ['commercial_truck_trader', 'facebook_marketplace']);
-  const t = r.channels[0];
+  assert.deepEqual(r.channels.map((c) => c.id), ['facebook_marketplace', 'commercial_truck_trader'], 'free places go first, whatever order it sent');
+  const t = r.channels[1];
   assert.equal(t.paid, true); assert.equal(t.selected, false); assert.equal(t.state, 'proposed'); assert.equal(t.approved_at, undefined);
-  assert.equal(readChannels(truck(), [{ id: 'commercial_truck_trader', reason: 'x', fee_usd: 50 }]).channels[0].fee.usd, null, 'a price without its page is not kept');
-  assert.equal(readChannels(truck(), [{ id: 'commercial_truck_trader', reason: 'x', fee_usd: 50, fee_source: 'https://www.commercialtrucktrader.com/sell' }]).channels[0].fee.usd, 50);
+  assert.equal(readChannels(truck(), [{ id: 'commercial_truck_trader', reason: 'x', fee_usd: 50 }]).channels[1].fee.usd, null, 'a price without its page is not kept');
+  assert.equal(readChannels(truck(), [{ id: 'commercial_truck_trader', reason: 'x', fee_usd: 50, fee_source: 'https://www.commercialtrucktrader.com/sell' }]).channels[1].fee.usd, 50);
   for (const bad of [null, [], [{ id: 'nope', reason: 'x' }], [{ id: 'ebay' }], [{ id: 'constructor', reason: 'x' }], [null]]) assert.ok(readChannels(truck(), bad).error, JSON.stringify(bad));
   assert.ok(readChannels(truck(), [{ id: 'ebay', reason: 'x' }]).channels.some((c) => c.id === 'facebook_marketplace'), 'Marketplace is always offered');
+});
+
+// ---- free first ----
+const ranked = (j) => recommendChannels(j); const place = (j, id) => ranked(j).find((c) => c.id === id);
+test('nothing paid ever ranks above something that costs nothing to list', () => {
+  const tier = (c) => (c.paid ? 1 : 0);
+  const all = Object.keys(CHANNELS).reverse().map((id) => ({ id, reason: 'x' }));
+  for (const j of [truck(), item('Wooden desk', 60), item('Sony camera', 900), item('2012 Honda Civic sedan', 6000), item('Solar inverter', 400)]) {
+    for (const list of [ranked(j), readChannels(j, all).channels]) {
+      assert.equal(list[0].id, 'facebook_marketplace');
+      assert.deepEqual(list.map(tier), list.map(tier).sort(), list.map((c) => c.id).join());
+      assert.deepEqual(list.map((c) => c.rank), list.map((c, i) => i + 1));
+    }
+  }
+  const own = readChannels(item('Sony camera', 900), [{ id: 'craigslist', reason: 'x' }, { id: 'offerup', reason: 'x' }, { id: 'ebay', reason: 'x' }]).channels;
+  assert.deepEqual(own.map((c) => c.id), ['facebook_marketplace', 'craigslist', 'offerup', 'ebay'], 'its own order is kept among the free ones');
+});
+
+test('each place costs what its own page says, for this item and this seller', () => {
+  const cost = (j, id) => { const c = place(j, id); return c && [c.cost, c.fee ? c.fee.usd : null]; };
+  const car = (price) => item('2012 Honda Civic sedan', price); const dealer = (j) => ({ ...j, brief: { ...j.brief, dealer: true } });
+  assert.deepEqual(cost(item('Sony camera', 900), 'ebay'), ['free_to_list', 0]); assert.equal(place(item('Sony camera', 900), 'ebay').selected, false, 'a sale there can owe a fee, so it is not ticked');
+  assert.deepEqual(cost(car(6000), 'ebay'), ['paid', 34]); assert.deepEqual(cost(car(15000), 'ebay'), ['paid', 34]); assert.deepEqual(cost(car(15001), 'ebay'), ['paid', 79]); assert.deepEqual(cost(car(null), 'ebay'), ['paid', null]);
+  assert.deepEqual(cost(item('Wooden desk', 60), 'craigslist'), ['free', null]); assert.deepEqual(cost(dealer(item('Wooden desk', 60)), 'craigslist'), ['paid', 5]);
+  assert.ok(!place(dealer(item('Wooden desk', 60)), 'nextdoor'), 'Nextdoor does not allow business sellers');
+  assert.match(place(car(6000), 'offerup').fee.note, /One free car or truck/); assert.doesNotMatch(place(item('Wooden desk', 60), 'offerup').fee.note, /truck/);
+});
+
+test('the brief decides whether it ships', () => {
+  const desk = item('Wooden desk', 60);
+  assert.equal(itemKind({ ...desk, brief: { ship_class: 'shippable' } }), 'ships_well');
+  assert.equal(itemKind({ ...item('Sony camera', 900), brief: { ship_class: 'local_only' } }), 'local');
+  assert.equal(itemKind({ ...desk, brief: { ship_class: 'unknown' } }), 'local');
+});
+
+test('solar gear names the places that ban sales, and they can never be proposed', () => {
+  const j = item('Solar inverter', 400);
+  assert.deepEqual(placesToAvoid(j).map((p) => p.name), ['r/solar', 'r/SolarDIY']); assert.deepEqual(placesToAvoid(item('Wooden desk', 60)), []);
+  for (const id of ['r/solar', 'r/SolarDIY']) { assert.ok(!Object.hasOwn(CHANNELS, id)); assert.ok(readChannels(j, [{ id, reason: 'x' }]).error); }
+  assert.ok(place(j, 'diy_solar_forum'));
 });
 
 // ---- groups ----
