@@ -1,8 +1,9 @@
 import { botPrincipal, canWork, sha } from '../../../../../lib/accounts';
 import { getJob, saveJob, addLog, json } from '../../../../../lib/store';
-import { skipsApproval, undoesApproval } from '../../../../../lib/newJob';
-import { findTarget, followStage, marketplaceStop, readChannels, readGroups, recommendChannels, reportTarget } from '../../../../../lib/channels';
-import { noteOutcome } from '../../../../../lib/groupStore';
+import { isApproved, skipsApproval, undoesApproval } from '../../../../../lib/newJob';
+import { findTarget, followStage, marketplaceStop, readChannels, recommendChannels, reportTarget } from '../../../../../lib/channels';
+import { historyReady, noteOutcome, saveReports } from '../../../../../lib/groupStore';
+import { MAX_GROUPS, readBrief, readSlate } from '../../../../../lib/slate';
 import { approveLink, originOf } from '../../../../../lib/tokens';
 export const dynamic = 'force-dynamic';
 
@@ -34,12 +35,26 @@ export async function POST(req, { params }) {
     job.results = { ...(job.results || {}), ...fields };
     if (fields.listing_url) job.listing_url = fields.listing_url;
     addLog(job, `Result: ${Object.keys(fields).join(', ') || 'empty'}`, job.stage, 'worker');
-  } else if (body.type === 'channels' || body.type === 'groups') {
+  } else if (body.type === 'brief' || body.type === 'channels') {
     if (job.kind !== 'sell') return json({ error: 'Only sell jobs have places to sell.' }, 400);
-    const read = body.type === 'channels' ? readChannels(job, body.channels) : readGroups(job, body.groups);
+    const read = body.type === 'channels' ? readChannels(job, body.channels) : readBrief(job, body.brief);
     if (read.error) return json({ error: read.error, hint: read.hint }, 400);
     job[body.type] = read[body.type];
-    addLog(job, body.type === 'channels' ? `Best places to sell it: ${job.channels.map((c) => c.name).join(', ')}` : `Found ${job.groups.length} Facebook group${job.groups.length === 1 ? '' : 's'} to choose from`, job.stage, 'worker');
+    addLog(job, body.type === 'channels' ? `Best places to sell it: ${job.channels.map((c) => c.name).join(', ')}` : `Who would buy it: ${job.brief.buyer_personas.map((p) => p.who).join(', ')}`, job.stage, 'worker');
+  } else if (body.type === 'groups') {
+    if (job.kind !== 'sell') return json({ error: 'Only sell jobs have places to sell.' }, 400);
+    if (!job.brief) return json({ error: 'Send the item brief first.', reason: 'brief-first', hint: 'Post {"type": "brief", "brief": {...}}: who would buy it, and whether it can be shipped.' }, 409);
+    if (!Array.isArray(body.groups) || !body.groups.length || body.groups.length > MAX_GROUPS) return json({ error: `groups must be a list of 1 to ${MAX_GROUPS} groups.`, hint: 'Send the ones that fit best, with what you saw on each page and a draft.' }, 400);
+    if (!historyReady()) return json({ error: 'The Group Directory is off: the server has no secret set.', reason: 'directory-off' }, 503);
+    let saved;
+    // What the bot saw goes into the directory first, so the slate is built from the same facts every item gets.
+    try { saved = await saveReports(who.account, body.groups, { dry: !!job.test }); } catch (e) { return json({ error: 'Could not save the groups just now.' }, 503); }
+    if (saved.error) return json({ error: saved.error, hint: saved.hint, reason: saved.reason }, saved.status || 400);
+    const slate = readSlate(job, body.groups, new Map(saved.groups.map((g) => [g.id, g])));
+    if (slate.error) return json({ error: slate.error, hint: slate.hint, reason: slate.reason }, 400);
+    job.groups = slate.groups; job.groups_left_out = slate.left_out;
+    const n = job.groups.length;
+    addLog(job, `${n ? `Found ${n} Facebook group${n === 1 ? '' : 's'} to choose from` : 'Found no Facebook groups that fit'}${slate.left_out.length ? `. Left out ${slate.left_out.length}` : ''}`, job.stage, 'worker');
   } else if (body.type === 'target') {
     const did = reportTarget(job, body);
     if (did.error) return json({ error: did.error, reason: did.reason, hint: did.hint }, did.status);
@@ -82,5 +97,7 @@ export async function POST(req, { params }) {
   if (outcome) await noteOutcome(job, ...outcome);
   // The draft is ready: hand back the link to send the person. It is made here, never stored with the item.
   if (moving === 'awaiting_approval' && job.kind === 'sell') return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person. Do not post until you get the approved event.' });
+  // Groups found after the listing was approved: a link to the slate, for the person.
+  if (body.type === 'groups' && isApproved(job) && job.groups.length) return json({ ...job, ...approveLink(job, originOf(req)), next: 'Send approve_url to your person so they can tick the groups they want. Post in none of them until you get a target_approved event.' });
   return json(job);
 }

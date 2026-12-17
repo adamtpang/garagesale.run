@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PENDING_NAME } from './store.js';
-import { otherPrice } from './postPrice.js';
-import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, readChannels, readGroups, recommendChannels, releaseNext, reportTarget } from './channels.js';
+import { strayPrices } from './postCheck.js';
+import { CHANNELS, approveTarget, choose, followStage, itemKind, marketplaceStop, readChannels, recommendChannels, releaseNext, reportTarget } from './channels.js';
 import { nextGroupAt } from './pacing.js';
 
 const AT = '2026-12-16T18:00:00.000Z';
@@ -11,6 +11,8 @@ const truck = (more = {}) => ({ id: 'a1b2c3d4e5f6', kind: 'sell', owner: 'acct00
 const item = (title, price) => ({ kind: 'sell', results: { listing: { title, price } } });
 const GROUP = { name: 'Central Texas Work Trucks', url: 'https://www.facebook.com/groups/1234567890/', members: 18400, sales_allowed: 'yes', rules: 'Include a price.', draft: 'Box truck, $28,000.' };
 const G = 'group-1234567890';
+// Slate rows, as slate.js leaves them.
+const readGroups = (j, list) => ({ groups: list.map((g) => ({ id: `group-${g.url.replace(/\/$/, '').split('/').pop()}`, post_style: 'native', state: 'proposed', ...g, url: g.url.replace(/\/$/, '') })) });
 // An item as it stands once Garry has sent channels and groups, and the person has approved the listing.
 const ready = (more = {}) => { const j = truck(); j.channels = recommendChannels(j); j.groups = readGroups(j, [GROUP]).groups; return Object.assign(j, { stage: 'approved', approved_at: AT }, more); };
 const at = (j, id) => [...j.channels, ...(j.groups || [])].find((t) => t.id === id);
@@ -54,13 +56,6 @@ test("Garry's own ranking is checked, and can't approve anything or make a paid 
 });
 
 // ---- groups ----
-test('groups need a real group address and a draft, and there are at most five', () => {
-  const { groups } = readGroups(truck(), [{ ...GROUP, state: 'posted', approved_at: AT }]);
-  assert.equal(groups[0].id, G); assert.equal(groups[0].state, 'proposed'); assert.equal(groups[0].approved_at, undefined); assert.equal(groups[0].members, 18400);
-  assert.equal(readGroups(truck(), [{ ...GROUP, sales_allowed: undefined, members: undefined }]).groups[0].sales_allowed, 'unknown');
-  assert.equal(readGroups(truck(), [{ ...GROUP, members: undefined }]).groups[0].members, null);
-  for (const bad of [[], [{ ...GROUP, url: 'https://evil.com/groups/1234' }], [{ ...GROUP, url: 'https://facebook.com.evil.com/groups/1234' }], [{ ...GROUP, draft: '' }], [{ ...GROUP, name: '' }], Array(6).fill(GROUP)]) assert.ok(readGroups(truck(), bad).error);
-});
 
 // ---- approval ----
 test('nothing can be reported anywhere without the approval of that very place', () => {
@@ -99,7 +94,7 @@ test('a group goes approved, working, in review, posted, and needs the post addr
 test('group posts go out one at a time, at least 30 minutes apart', () => {
   const url = (x) => `https://www.facebook.com/groups/${x}`; const min = (n) => new Date(Date.parse(AT) + n * 60000).toISOString();
   const j = ready(); j.groups = readGroups(j, [GROUP, { ...GROUP, url: url('second') }, { ...GROUP, url: url('third') }]).groups;
-  assert.equal(releaseNext(j, AT).reason, 'nothing-waiting', 'a group that is only proposed is never sent out');
+  assert.equal(releaseNext(j, {}, AT).reason, 'nothing-waiting', 'a group that is only proposed is never sent out');
   assert.equal(approveTarget(j, G, {}, AT).event, 'target_approved');
   const held = approveTarget(j, 'group-second', { text: 'Second' }, min(1));
   assert.equal(held.event, null); assert.equal(held.target.state, 'waiting'); assert.equal(held.target.approved_text, 'Second');
@@ -107,10 +102,10 @@ test('group posts go out one at a time, at least 30 minutes apart', () => {
   for (const state of ['working', 'posted', 'failed']) assert.equal(reportTarget(j, { target: 'group-second', state, post_url: `${url('second')}/posts/1234` }).reason, 'not-its-turn');
   assert.equal(approveTarget(j, 'group-second', {}, min(3)).reason, 'already-approved');
   reportTarget(j, { target: G, state: 'posted', post_url: `${url('1234567890')}/posts/99` }, min(5));
-  const early = releaseNext(j, min(34)); assert.equal(early.reason, 'too-soon'); assert.equal(early.next_at, min(35));
-  const r = releaseNext(j, min(35)); assert.deepEqual(r.payload, { target: 'group-second', action: 'post', url: url('second'), text: 'Second' });
-  assert.equal(releaseNext(j, min(36)).reason, 'too-soon', 'the third waits for the second');
-  assert.equal(releaseNext(j, min(65)).target.id, 'group-third', 'a run that never reported back holds the rest up for one gap only');
+  const early = releaseNext(j, {}, min(34)); assert.equal(early.reason, 'too-soon'); assert.equal(early.next_at, min(35));
+  const r = releaseNext(j, {}, min(35)); assert.deepEqual(r.payload, { target: 'group-second', action: 'post', url: url('second'), text: 'Second' });
+  assert.equal(releaseNext(j, {}, min(36)).reason, 'too-soon', 'the third waits for the second');
+  assert.equal(releaseNext(j, {}, min(65)).target.id, 'group-third', 'a run that never reported back holds the rest up for one gap only');
 });
 
 test('pacing holds back groups only, and a retry of the same group does not wait for itself', () => {
@@ -159,9 +154,6 @@ test('the listing comes first, group rules hold, and suggestion places have no b
 
 test('a new proposal from Garry changes nothing the person already approved', () => {
   const j = ready(); approveTarget(j, G, { text: 'My words' }, AT); approveTarget(j, 'commercial_truck_trader', {}, AT);
-  const { groups } = readGroups(j, [{ ...GROUP, draft: 'Changed' }]);
-  assert.equal(groups[0].approved_text, 'My words'); assert.equal(groups[0].state, 'approved');
-  assert.equal(readGroups(j, [{ ...GROUP, url: 'https://www.facebook.com/groups/another' }]).groups.length, 2, 'an approved group stays on the list');
   const c = readChannels(j, [{ id: 'facebook_marketplace', reason: 'x' }]).channels.find((x) => x.id === 'commercial_truck_trader');
   assert.equal(c.approved_at, AT);
 });
@@ -220,7 +212,7 @@ test('a work key made only of letters is never read as part of the event name', 
 });
 
 test('a group post that names an older price is spotted', () => {
-  assert.equal(otherPrice('Truck, $28,000, Austin', 27000), true);
-  assert.equal(otherPrice('Truck, $27,000, Austin', 27000), false);
-  assert.equal(otherPrice('Truck, make an offer', 27000), false);
+  assert.deepEqual(strayPrices('Truck, $28,000, Austin', 27000), [28000]);
+  assert.deepEqual(strayPrices('Truck, $27,000, Austin', 27000), []);
+  assert.deepEqual(strayPrices('Truck, make an offer', 27000), []);
 });

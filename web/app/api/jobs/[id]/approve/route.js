@@ -3,6 +3,7 @@ import { approvalGate } from '../../../../../lib/approver';
 import { choose, followStage } from '../../../../../lib/channels';
 import { getJob, addLog, queueAll, json } from '../../../../../lib/store';
 import { takeItem } from '../../../../../lib/items';
+import { settlePrice, slatePrice } from '../../../../../lib/slate';
 import { readEdits } from '../../../../../lib/newJob';
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +24,7 @@ export async function POST(req, { params }) {
     if (!took.ok) return json({ error: took.error, reason: took.reason, items: took.usage, buy: took.buy || null }, took.status);
   }
   const price = Number(body && body.price);
+  const priceBefore = slatePrice(job);
   job.stage = 'approved';
   job.approved_at = new Date().toISOString();
   const edits = readEdits(body && body.listing);
@@ -35,6 +37,7 @@ export async function POST(req, { params }) {
     job.approved_price = price;
     if (job.results && job.results.listing) job.results.listing.price = price;
   }
+  settlePrice(job, priceBefore);
   const pk = body && body.pickup;
   if (pk && (pk.spot || pk.times)) job.pickup = { spot: String(pk.spot || '').slice(0, 200), times: String(pk.times || '').slice(0, 200) };
   addLog(job, `Approved by seller${job.approved_price !== undefined ? ` at $${job.approved_price}` : ''}${job.pickup ? `. Pickup: ${job.pickup.spot || 'flexible'}${job.pickup.times ? `, ${job.pickup.times}` : ''}` : ''}`, 'approved');

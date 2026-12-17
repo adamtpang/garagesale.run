@@ -12,7 +12,7 @@ export const MAX_PER_ACCOUNT = 200;
 const DAY = 86400000;
 
 // Other people's bots read these words, so they are kept short, on one line, and without links.
-const plain = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\b(?:https?:\/\/|www\.)\S+/gi, '').replace(/\s+/g, ' ').trim().slice(0, max);
+export const plain = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\b(?:https?:\/\/|www\.)\S+/gi, '').replace(/\s+/g, ' ').trim().slice(0, max);
 const words = (v) => (Array.isArray(v) ? [...new Set(v.map((x) => plain(x, 40).toLowerCase()).filter(Boolean))].slice(0, 12) : []);
 const count = (v) => { if (v === undefined || v === null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < 1e9 ? Math.round(n) : undefined; };
 const oneOf = (v, list) => (list.includes(v) ? v : null);
@@ -86,7 +86,7 @@ export function isActive(facts, nowMs = Date.now()) {
 // Posts, messages and offers are kept as a list of which ones, not as a number, so a report sent twice counts once.
 const REFS = 500;
 const add = (list, ref) => (!ref || (list || []).includes(ref) ? list || [] : [...(list || []), ref].slice(-REFS));
-export function mergeHistory(old, { name, url, join_status, facts, posted, message, offer, checked }, at = new Date().toISOString()) {
+export function mergeHistory(old, { name, url, join_status, facts, posted, message, offer, sale, unsale, checked }, at = new Date().toISOString()) {
   const h = { ...(old || {}), id: groupKey(url), url: groupAddress(url).url, name: plain(name, 120) || (old && old.name) || '', updated_at: at };
   if (join_status) h.join_status = join_status;
   if (facts) h.facts = mergeFacts(old && old.facts, facts);
@@ -94,10 +94,11 @@ export function mergeHistory(old, { name, url, join_status, facts, posted, messa
   if (posted && !(h.posts || []).includes(posted)) { h.posts = add(h.posts, posted); h.last_post_at = at; }
   h.dms = add(h.dms, message);
   h.offers = add(h.offers, offer);
+  h.sales = add((h.sales || []).filter((r) => r !== unsale), sale);
   return h;
 }
-// What the bot sees. sales is null because the site can't record a sale yet. It is not zero.
-export const tally = (h) => ({ join_status: (h && h.join_status) || null, posts: ((h && h.posts) || []).length, dms: ((h && h.dms) || []).length, offers: ((h && h.offers) || []).length, sales: null, last_post_at: (h && h.last_post_at) || null, checked_at: (h && h.checked_at) || null });
+// What the bot sees: how many, never which.
+export const tally = (h) => ({ join_status: (h && h.join_status) || null, posts: ((h && h.posts) || []).length, dms: ((h && h.dms) || []).length, offers: ((h && h.offers) || []).length, sales: ((h && h.sales) || []).length, last_post_at: (h && h.last_post_at) || null, checked_at: (h && h.checked_at) || null });
 
 // ---- search ----
 const split = (v) => [...new Set(String(v || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1))].slice(0, 12);

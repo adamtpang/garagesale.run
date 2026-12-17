@@ -96,39 +96,17 @@ export function groupAddress(url) {
   const m = GROUP_URL.exec(String(url || '').trim());
   return m ? { slug: m[1], url: `https://www.facebook.com/groups/${m[1]}` } : null;
 }
-export const MAX_GROUPS = 5;
-// The groups Garry found. Looking is fine without approval. Nothing here lets it join or post.
-export function readGroups(job, raw) {
-  if (!Array.isArray(raw) || !raw.length) return { error: 'groups must be a list of 1 to 5 groups.', hint: 'Each needs name, url, sales_allowed, and a draft written for that group.' };
-  if (raw.length > MAX_GROUPS) return { error: `Send at most ${MAX_GROUPS} groups.`, hint: 'Pick the ones that fit the item and place best.' };
-  const before = new Map((job.groups || []).map((g) => [g.id, g])); const out = []; const seen = new Set();
-  for (const g of raw) {
-    const a = groupAddress(g && g.url);
-    if (!a) return { error: 'Every group needs its Facebook address.', hint: 'Like https://www.facebook.com/groups/1234567890.' };
-    const id = `group-${a.slug.toLowerCase()}`; const name = text(g.name, 120); const draft = String(g.draft || '').trim().slice(0, 5000);
-    const sales = { yes: 'yes', no: 'no', true: 'yes', false: 'no' }[String(g.sales_allowed).toLowerCase()] || 'unknown';
-    if (!name) return { error: 'Every group needs its name.' };
-    if (!draft && sales !== 'no') return { error: `Write a draft for ${name}.`, hint: 'Fit it to the group. The person can change it before approving.' };
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const old = before.get(id);
-    if (old && old.state !== 'proposed') { out.push(old); continue; }
-    const members = num(g.members);
-    out.push({ id, name, url: a.url, members: members !== null && members >= 0 ? Math.round(members) : null, joined: typeof g.joined === 'boolean' ? g.joined : null, sales_allowed: sales, rules: text(g.rules, 400), admin_review: g.admin_review === true, reason: text(g.reason, 200), draft, state: 'proposed' });
-  }
-  for (const old of before.values()) if (!seen.has(old.id) && old.state !== 'proposed') out.push(old);
-  return { groups: out };
-}
-
 export const findTarget = (job, id) => (job.groups || []).find((g) => g.id === id) || (job.channels || []).find((c) => c.id === id) || null;
 const isGroup = (t) => t.id.startsWith('group-');
 const no = (error, reason, hint, status = 409) => ({ error, reason, hint, status });
 
 // The person pressed the button for one place. Changes the target and returns the work to queue. This is the only
 // function that writes approved_at on a target.
-export function approveTarget(job, id, { text: words } = {}, at = new Date().toISOString()) {
+// after: until when another item's group post holds this one back, when there is one.
+export function approveTarget(job, id, { text: words, after } = {}, at = new Date().toISOString()) {
   const t = findTarget(job, id);
   if (!t) return no('There is no such place on this item.', 'not-found', undefined, 404);
+  if (job.sold) return no('This item is sold.', 'sold', 'Undo Sold first if that was a mistake.');
   if (!isApproved(job)) return no('Approve the listing itself first.', 'approve-item-first', 'The price and words have to be settled before they go anywhere else.');
   if (id === 'facebook_marketplace') {
     if (!job.marketplace_held) return no('This is already approved for Facebook Marketplace.', 'already-approved');
@@ -139,6 +117,7 @@ export function approveTarget(job, id, { text: words } = {}, at = new Date().toI
   if (t.state !== 'proposed' && t.state !== 'failed') return no('This one is already approved.', 'already-approved');
   if (isGroup(t)) {
     if (t.sales_allowed === 'no') return no("This group doesn't allow sales posts.", 'group-rules', 'Choose another group.');
+    if (t.post_style === 'marketplace_crosspost' && !liveListing(job)) return no(`${t.name} gets your Marketplace listing shared into it, so the listing has to be live first.`, 'listing-not-live', 'Approve it again once the listing is live.');
     const post = String(words ?? t.draft ?? '').trim().slice(0, 5000);
     if (!post) return no('Write the post first.', 'bad-request', undefined, 400);
     t.approved_text = post;
@@ -147,20 +126,41 @@ export function approveTarget(job, id, { text: words } = {}, at = new Date().toI
   t.approved_at = at;
   if (!isGroup(t)) { t.state = 'approved'; t.selected = true; t.chosen = true; return { target: t, event: 'target_approved', payload: { target: id, action: 'fill', url: CHANNELS[id].url } }; }
   // Another group post went out a moment ago, so this one waits its turn. It is approved, but no work is queued.
-  if (nextGroupAt(job.groups, id) > Date.parse(at)) { t.state = 'waiting'; return { target: t, event: null }; }
-  return release(t, at);
+  if (after) job.groups_after = after;
+  if (nextGroupAt(job.groups, id, job.groups_after) > Date.parse(at)) { t.state = 'waiting'; return { target: t, event: null }; }
+  return release(job, t, at);
 }
-function release(t, at) {
+const liveListing = (job) => (job.stage === 'live' && /^https:\/\/(?:www\.|m\.|web\.)?facebook\.com\/marketplace\/item\/\d+/.test(String(job.listing_url || '')) ? job.listing_url : null);
+function release(job, t, at) {
   t.state = 'approved'; t.released_at = at;
-  return { target: t, event: 'target_approved', payload: { target: t.id, action: 'post', url: t.url, text: t.approved_text } };
+  const share = t.post_style === 'marketplace_crosspost';
+  return { target: t, event: 'target_approved', payload: { target: t.id, action: share ? 'crosspost' : 'post', url: t.url, text: t.approved_text, ...(share ? { listing_url: liveListing(job) } : {}) } };
+}
+// The ticked groups, in one press. All of them are approved or none is. At most one goes out now.
+export function approveGroups(job, picks, { after } = {}, at = new Date().toISOString()) {
+  const want = new Map((Array.isArray(picks) ? picks : []).map((p) => [String((p && p.id) || ''), p]));
+  for (const id of want.keys()) if (!id.startsWith('group-') || !findTarget(job, id)) return no('There is no such group on this item.', 'not-found', undefined, 404);
+  const trial = structuredClone(job); const work = []; const names = [];
+  // In the order of the slate, a millisecond apart, so the best group goes first and the rest keep their places.
+  for (const g of job.groups || []) {
+    if (!want.has(g.id)) continue;
+    const r = approveTarget(trial, g.id, { text: want.get(g.id).text, after }, new Date(Date.parse(at) + names.length).toISOString());
+    if (r.error) return { ...r, target: g.id };
+    names.push(g.name); if (r.event) work.push([r.event, r.payload]);
+  }
+  job.groups = trial.groups;
+  if (trial.groups_after) job.groups_after = trial.groups_after;
+  return { names, work };
 }
 // Sends out the next group the person already approved. It never approves anything.
-export function releaseNext(job, at = new Date().toISOString()) {
+export function releaseNext(job, { after } = {}, at = new Date().toISOString()) {
+  if (job.sold) return no('This item is sold.', 'sold', 'Nothing more is posted for it.');
   const t = nextWaiting(job.groups);
   if (!t || !t.approved_at) return no('No approved group is waiting.', 'nothing-waiting', 'Your person approves each group with its own button.');
-  const due = nextGroupAt(job.groups, t.id);
+  if (after) job.groups_after = after;
+  const due = nextGroupAt(job.groups, t.id, job.groups_after);
   if (due > Date.parse(at)) return { ...no('It is too soon for the next group post.', 'too-soon', 'Wait until next_at, then ask again. Groups go out one at a time so your person does not look like a spammer.'), next_at: new Date(due).toISOString() };
-  return release(t, at);
+  return release(job, t, at);
 }
 
 const NEXT = { approved: ['working', 'posted', 'in_review', 'draft_ready', 'failed'], working: ['posted', 'in_review', 'draft_ready', 'failed'], in_review: ['posted', 'failed'] };
@@ -173,6 +173,7 @@ export function reportTarget(job, body, at = new Date().toISOString()) {
   if (!['working', 'posted', 'in_review', 'draft_ready', 'failed'].includes(state)) return no('state must be working, posted, in_review, draft_ready or failed.', 'bad-request', undefined, 400);
   if (!t.approved_at) return no(`Your person has not approved ${t.name}.`, 'needs-approval', 'Wait for the target_approved event for this exact place. Do nothing there until then.');
   if (t.state === 'waiting') return no(`${t.name} is approved, but it isn't its turn yet.`, 'not-its-turn', 'Wait for the target_approved event for this exact place. Do nothing there until then.');
+  if (job.sold && state === 'working') return no('This item is sold.', 'sold', 'Do not post it. Report the work done and stop.');
   if (!isGroup(t) && (state === 'posted' || state === 'in_review')) return no(`You can't publish on ${t.name}. You only fill in the draft.`, 'draft-only', 'Stop before any payment or submit button, then report draft_ready with stopped_at.');
   if (isGroup(t) && state === 'draft_ready') return no('A group post is posted, in review, or failed.', 'bad-request', undefined, 400);
   if (!(NEXT[t.state] || []).includes(state)) return no(`This place is already ${t.state.replace('_', ' ')}.`, 'conflict');

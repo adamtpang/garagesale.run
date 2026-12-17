@@ -60,12 +60,13 @@ test('rules and activity go stale, and unknown is not the same as no', () => {
   assert.equal(isActive({}, NOW), null); assert.equal(isActive(g, Date.parse(days(31))), null);
 });
 
-test('history counts each post, message and offer once, and does not claim a sales count', () => {
+test('history counts each post, message and offer once, and a sale can be taken back', () => {
   const on = (h, e) => mergeHistory(h, { name: RAW.name, url: RAW.url, ...e }, AT);
   let h = on(null, { join_status: 'joined', checked: true });
   for (let i = 0; i < 2; i++) { h = on(h, { posted: 'job1' }); h = on(h, { message: 'm1', offer: 'm1' }); }
   h = on(h, { message: 'm2' });
-  assert.deepEqual(tally(h), { join_status: 'joined', posts: 1, dms: 2, offers: 1, sales: null, last_post_at: AT, checked_at: AT });
+  assert.deepEqual(tally(h), { join_status: 'joined', posts: 1, dms: 2, offers: 1, sales: 0, last_post_at: AT, checked_at: AT });
+  const sold = on(on(h, { sale: 'job1' }), { sale: 'job1' }); assert.equal(tally(sold).sales, 1); assert.equal(tally(on(sold, { unsale: 'job1' })).sales, 0);
   assert.equal(tally(undefined).join_status, null);
 });
 

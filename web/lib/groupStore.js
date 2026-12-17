@@ -5,6 +5,7 @@
 import { sessionSecret } from './accounts.js';
 import { MAX_PER_ACCOUNT, groupKey, mergeFacts, mergeHistory, readReport, searchGroups, tally } from './groupDirectory.js';
 import { findTarget } from './channels.js';
+import { GROUP_GAP_MINUTES } from './pacing.js';
 import { listNewest, readNewest, saveNewest } from './store.js';
 import { derive } from './tokens.js';
 
@@ -19,7 +20,8 @@ export async function findGroups(account, { q, area, limit }) {
 }
 
 // Saves a bot's reports. All of them are checked first, so a bad one saves nothing.
-export async function saveReports(account, raw) {
+// dry: for a test item, which must leave no trace in the directory.
+export async function saveReports(account, raw, { dry = false } = {}) {
   const byId = new Map();
   for (const r of raw) { const x = readReport(r); if (x.error) return x; byId.set(x.facts.id, x); }
   const reports = [...byId.values()];
@@ -32,9 +34,9 @@ export async function saveReports(account, raw) {
     // Shared only when a bot saw that the group is public. Anything else stays with this account.
     const shared = facts.visibility === 'public' || (!facts.visibility && !!old);
     const saved = shared ? mergeFacts(old, facts) : null;
-    if (saved) await saveNewest(FACTS, `${facts.id}/`, saved);
+    if (saved && !dry) await saveNewest(FACTS, `${facts.id}/`, saved);
     const h = mergeHistory(await readNewest(`${folder}${facts.id}/`), { name: facts.name, url: facts.url, join_status, facts: shared ? undefined : facts, checked: true });
-    await saveNewest(folder, `${facts.id}/`, h);
+    if (!dry) await saveNewest(folder, `${facts.id}/`, h);
     return { ...(saved || h.facts), shared, yours: tally(h) };
   }));
   return { groups };
@@ -42,11 +44,26 @@ export async function saveReports(account, raw) {
 
 // Adds what a bot just reported on an item to that account's history. The report itself is already saved, so a
 // fault here is left alone rather than making the bot send the report again.
-export async function noteOutcome(job, targetId, { posted, message, offer }) {
+export async function noteOutcome(job, targetId, outcome) {
   const t = findTarget(job, targetId);
   if (job.test || !t || !groupKey(t.url) || !historyReady()) return;
   try {
     const folder = historyFolder(job.owner); const id = groupKey(t.url);
-    await saveNewest(folder, `${id}/`, mergeHistory(await readNewest(`${folder}${id}/`), { name: t.name, url: t.url, posted, message, offer }));
+    await saveNewest(folder, `${id}/`, mergeHistory(await readNewest(`${folder}${id}/`), { name: t.name, url: t.url, ...outcome }));
   } catch (e) { console.error('group history not saved', e && e.message); }
+}
+
+// When this account's last group post went out, for any item, so posts for two items keep their distance too.
+// Reading it can throw. The caller then refuses, rather than risk two posts close together.
+const paceFolder = (account) => `group-pace/${derive('group-pace', account || 'owner', 32)}/`;
+export async function heldUntil(job) {
+  if (job.test || !historyReady()) return null;
+  const last = await readNewest(`${paceFolder(job.owner)}last/`);
+  // Groups on this same item are counted from the item itself, so a post that failed can be tried again.
+  if (!last || last.job === job.id) return null;
+  return new Date(Date.parse(last.at) + GROUP_GAP_MINUTES * 60000).toISOString();
+}
+export async function notePace(job) {
+  if (job.test || !historyReady()) return;
+  await saveNewest(paceFolder(job.owner), 'last/', { job: job.id, at: new Date().toISOString() });
 }
