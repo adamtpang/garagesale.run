@@ -24,12 +24,12 @@ test('the ranking depends on the item, and each place says why and whether it is
   assert.equal(itemKind(item('Toy dump truck', 10)), 'local');
   assert.equal(itemKind(item('Sony camera', 900)), 'ships_well');
   const ids = (j) => recommendChannels(j).map((c) => c.id);
-  assert.deepEqual(ids(truck()), ['facebook_marketplace', 'facebook_groups', 'offerup', 'nextdoor', 'craigslist', 'commercial_truck_trader', 'truckpaper', 'ebay']);
+  assert.deepEqual(ids(truck()), ['facebook_marketplace', 'facebook_groups', 'offerup', 'nextdoor', 'privateauto', 'craigslist', 'commercial_truck_trader', 'truckpaper', 'ebay']);
   assert.ok(!ids(item('Old box truck', 4000)).includes('truckpaper'), 'a cheap truck skips the dealer site');
   assert.ok(ids(item('Sony camera', 900)).includes('ebay'));
   assert.ok(!ids(item('Wooden desk', 60)).includes('commercial_truck_trader'));
   for (const c of recommendChannels(truck())) { assert.ok(c.reason && !/\n/.test(c.reason)); assert.equal(typeof c.paid, 'boolean'); assert.equal(c.state, 'proposed'); }
-  assert.deepEqual(recommendChannels(truck()).map((c) => c.rank), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(recommendChannels(truck()).map((c) => c.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 test('free places start ticked, paid ones do not, and every fee names its source', () => {

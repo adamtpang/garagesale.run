@@ -4,8 +4,9 @@
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
-import { Avoid, Cost, FeeNote } from './ChannelPicker';
+import { Avoid, Cost, FeeNote, Record } from './ChannelPicker';
 import { ownerFetch } from '../lib/ownerKey';
+import { isUp, platformName } from '../lib/platforms';
 import { sameOpening, strayPrices } from '../lib/postCheck';
 import { nextGroupAt, nextWaiting } from '../lib/pacing';
 
@@ -16,7 +17,7 @@ const FIELD = 'min-h-11 w-full rounded-lg border border-solid border-border/70 b
 const Card = ({ id, children }) => <div data-target={id} className="min-w-0 rounded-xl border border-border/60 p-4">{children}</div>;
 
 export default function Targets({ job, token, onJob }) {
-  const [words, setWords] = useState({}); const [ticked, setTicked] = useState([]); const [soldFrom, setSoldFrom] = useState(''); const [busy, setBusy] = useState(''); const [err, setErr] = useState({});
+  const [words, setWords] = useState({}); const [ticked, setTicked] = useState([]); const [soldFrom, setSoldFrom] = useState(''); const [links, setLinks] = useState({}); const [busy, setBusy] = useState(''); const [err, setErr] = useState({});
   // 0 until the page runs in the browser, so a time is never shown in the server's time zone.
   const [now, setNow] = useState(0);
   useEffect(() => { const tick = () => setNow(Date.now()); tick(); const t = setInterval(tick, 15000); return () => clearInterval(t); }, []);
@@ -43,13 +44,19 @@ export default function Targets({ job, token, onJob }) {
   const problem = (id) => err[id] && <p role="alert" className="mt-3 text-sm text-red-400">{err[id]}</p>;
   const chip = (t) => SAY[t.state] && <Badge variant={SAY[t.state][1]}>{SAY[t.state][0]}</Badge>;
 
+  // A place the person lists it on themselves. The link is what Garry needs to keep an eye on it.
+  const addLink = (c) => { const row = (job.channel_listings || []).find((r) => r.target === c.id && isUp(r)); if (row || job.sold) return null;
+    return <form className="mt-3 grid gap-2" onSubmit={async (e) => { e.preventDefault(); if (await send(c.id, 'listings', { channel: c.id, url: links[c.id] || '' })) setLinks({ ...links, [c.id]: '' }); }}>
+      <label className="grid gap-1.5 text-sm font-medium">Listed it there? Paste the link<input type="url" required className={FIELD} value={links[c.id] || ''} onChange={(e) => setLinks({ ...links, [c.id]: e.target.value })} placeholder="https://" /></label>
+      <button type="submit" className={`${LINK} justify-self-start`} disabled={!!busy || !(links[c.id] || '').trim()}>{busy === c.id ? 'Saving...' : `I listed it on ${c.name}`}</button></form>; };
   const place = (c) => <Card key={c.id} id={c.id}>
     <div className="flex flex-wrap items-center gap-2"><b className="font-semibold">{c.name}</b>{chip(c)}<Cost c={c} /></div>
-    <p className="mt-1 text-sm text-muted-foreground">{c.reason}</p><FeeNote c={c} />
+    <p className="mt-1 text-sm text-muted-foreground">{c.reason}</p><FeeNote c={c} /><Record c={c} />
     {c.mode === 'listing' && <button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Approving...' : 'Approve & post to Marketplace'}</button>}
-    {c.mode === 'fill' && (c.state === 'proposed' || c.state === 'failed') && <>{c.problem && <p className="mt-2 text-sm text-amber-400">{c.problem}</p>}<button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Asking...' : c.state === 'failed' ? 'Try filling it again' : 'Fill draft'}</button><p className="mt-2 text-xs text-muted-foreground">Garry fills in the form and stops. You review it, pay any fee, and publish.</p></>}
+    {c.mode === 'fill' && (c.state === 'proposed' || c.state === 'failed') && <>{c.problem && <p className="mt-2 text-sm text-amber-400">{c.problem}</p>}<button type="button" className={`${BTN} mt-3`} disabled={!!busy} onClick={() => go(c.id)}>{busy === c.id ? 'Asking...' : c.state === 'failed' ? 'Try filling it again' : `Fill draft on ${c.name}`}</button><p className="mt-2 text-xs text-muted-foreground">Garry fills in the form and stops. You review it, pay any fee, and publish.</p></>}
     {c.mode === 'fill' && c.state === 'draft_ready' && <p className="mt-3 text-sm" data-field="stopped-at">Stopped at: <b>{c.stopped_at}</b>. Open Garry's browser to review it, pay if needed, and publish it yourself.</p>}
     {c.mode === 'suggest' && <a className={`${LINK} mt-3`} href={c.url} target="_blank" rel="noreferrer">Open {c.name}</a>}
+    {((c.mode === 'suggest') || (c.mode === 'fill' && ['draft_ready', 'posted'].includes(c.state))) && addLink(c)}
     {problem(c.id)}
   </Card>;
 
@@ -98,14 +105,15 @@ export default function Targets({ job, token, onJob }) {
   </div>;
 
   // ---- sold ----
-  const placesOut = [...(live ? [{ id: 'facebook_marketplace', name: 'Facebook Marketplace' }] : []), ...groups.filter((g) => g.post_url), ...channels.filter((c) => c.state === 'draft_ready')];
+  const placesOut = [...(live ? [{ id: 'facebook_marketplace', name: 'Facebook Marketplace' }] : []), ...groups.filter((g) => g.post_url), ...channels.filter((c) => c.state === 'draft_ready' || (c.post_url && c.id !== 'facebook_marketplace'))];
+  const coming = (job.channel_listings || []).filter((r) => r.status === 'delist_needed');
   const soldAt = job.sold && [...channels, ...groups].find((t) => t.id === job.sold.from);
   if (job.sold) return <section data-field="sold" className="min-w-0"><h2 className="!m-0 !text-xl !font-semibold !tracking-tight">Sold{soldAt ? `, from ${soldAt.name}` : ''}</h2>
-    <p className="mt-1 text-sm text-muted-foreground">Nothing more gets posted for it. Take down any posts that are still up.</p>
+    <p className="mt-1 text-sm text-muted-foreground">Nothing more gets posted for it. {coming.length ? `Garry was asked to take down: ${coming.map((r) => r.name || platformName(r.platform)).join(', ')}.` : 'No other listing is still up.'}</p>
     <button type="button" className={`${LINK} mt-3`} disabled={!!busy} onClick={() => send('sold', 'sold', { undo: true })}>{busy === 'sold' ? 'Undoing...' : 'Undo'}</button>{problem('sold')}</section>;
   const sold = placesOut.length > 0 && <Card id="sold"><b className="font-semibold">Sold it?</b>
     <label className="mt-2 grid gap-1.5 text-sm font-medium">Where the buyer found it<select className={FIELD} value={soldFrom} onChange={(e) => setSoldFrom(e.target.value)}><option value="">Choose one</option>{placesOut.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="other">Somewhere else, or not sure</option></select></label>
-    <button type="button" className={`${BTN} mt-3`} disabled={!!busy || !soldFrom} onClick={() => send('sold', 'sold', { from: soldFrom })}>{busy === 'sold' ? 'Saving...' : 'Mark as sold'}</button>{problem('sold')}</Card>;
+    <button type="button" className={`${BTN} mt-3`} disabled={!!busy || !soldFrom} onClick={() => send('sold', 'sold', { from: soldFrom })}>{busy === 'sold' ? 'Saving...' : 'Mark as sold'}</button><p className="mt-2 text-xs text-muted-foreground">Garry then takes down every other listing of it.</p>{problem('sold')}</Card>;
 
   if (!groupsOn && !shown.length && !rest.length && !waitingGroups && !sold) return null;
   return <section data-field="targets" className="min-w-0"><h2 className="!m-0 !text-xl !font-semibold !tracking-tight">More places to sell it</h2>

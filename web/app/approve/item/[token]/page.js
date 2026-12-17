@@ -1,4 +1,5 @@
 import { Card } from '@/components/ui/card';
+import { syncListings } from '../../../../lib/channelListings';
 import { getJob } from '../../../../lib/store';
 import { linkApproves, openLink } from '../../../../lib/tokens';
 import { isApproved } from '../../../../lib/newJob';
@@ -13,7 +14,7 @@ const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinit
 // One draft, made ready by Garry. Looking at it changes nothing: only the Approve button does.
 export default async function Page({ params }) {
   const t = openLink('item', params.token);
-  const job = t && !t.expired ? await getJob(t.data.j) : null;
+  const found = t && !t.expired ? await getJob(t.data.j) : null; const job = found && syncListings(found);
   let body;
   if (t && t.expired) body = <Note title="This link has expired">Ask your Garry for a new one.</Note>;
   else if (!job || !linkApproves(job, params.token)) body = <Note title="This link isn't valid">Check that you opened all of it, or ask your Garry for a new one.</Note>;

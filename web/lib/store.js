@@ -2,6 +2,7 @@ import { put, list, del } from '@vercel/blob';
 import crypto from 'crypto';
 import { wakeGarry } from './wake.js';
 import { describeError } from './errors.js';
+import { listingSummary, syncListings } from './channelListings.js';
 
 // Each write is a new immutable version: jobs/<id>/v-<number>.json, one higher than the version it was based on.
 // Reads list the prefix and fetch the newest version, which avoids stale CDN caches on overwritten blobs.
@@ -67,7 +68,7 @@ export function summarize(j) {
     price: L.price ?? P.recommended ?? null, low: P.low ?? null, high: P.high ?? null, median: P.median ?? null,
     listing_url: j.listing_url || null, marketplace_held: j.marketplace_held || undefined, question: j.question ? j.question.message : null,
     inquiries: inq.length, inquiries_drafted: inq.filter((q) => q.status === 'drafted').length,
-    max_price: j.max_price ?? null, archived_at: j.archived_at || undefined, deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
+    max_price: j.max_price ?? null, archived_at: j.archived_at || undefined, ...(j.kind === 'sell' ? listingSummary(j) : {}), deals: j.kind === 'buy' && Array.isArray(R.deals) ? R.deals.slice(0, 20) : undefined,
   };
 }
 
@@ -102,6 +103,7 @@ const FIXED = { access: 'public', contentType: 'application/json', addRandomSuff
 // Throws SaveConflict when the job has changed since it was read. Call it inside redo or redoing.
 export async function saveJob(job) {
   job.updated_at = now();
+  syncListings(job);
   readFrom.set(job, await saveNext(prefix(job.id), readFrom.get(job) || 0, job));
   // Lightweight index for the dashboard; never let it break a job write. Only a save that got in may change it.
   await put(indexPath(job), JSON.stringify(summarize(job)), FIXED).catch(() => null);
@@ -133,6 +135,12 @@ export async function recentJobs(limit = 15, owner = null) {
     try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
   }))).filter(Boolean);
   return sums.filter((j) => !j.archived_at && (j.owner || null) === (owner || null)).filter((j) => !j.test && !isStale(j)).filter((s) => !/^test\b/i.test(String(s.title || ''))).sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, limit);
+}
+
+// Every summary of an account's items, up to 300, whatever their stage. For the few places that need more than a feed.
+export async function accountSummaries(owner) {
+  const pre = indexPrefix(owner); const top = (await sharedList(pre, 30, 2)).slice().sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)).slice(0, 300);
+  return (await readEach(top)).filter((j) => !j.archived_at && (j.owner || null) === (owner || null));
 }
 
 // An archived job reads as missing everywhere. Only the archive tool asks for it with { archived: true }.
@@ -415,8 +423,15 @@ export async function listNewest(folder) {
     if (!had || b.pathname > had.pathname) newest.set(sub, b);
   }
   const top = [...newest.values()].sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)).slice(0, 400);
+  return readEach(top);
+}
+// The last few versions under a prefix, oldest first. Nothing is cleared out, unlike readLatest.
+export async function readVersions(prefixKey, count) {
+  return readEach((await sharedList(prefixKey, 60)).slice().sort((a, b) => (a.pathname < b.pathname ? -1 : 1)).slice(-count));
+}
+async function readEach(blobs) {
   const out = [];
-  for (let i = 0; i < top.length; i += 25) out.push(...await Promise.all(top.slice(i, i + 25).map(async (b) => { try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? unwrap(await r.json()) : null; } catch (e) { return null; } })));
+  for (let i = 0; i < blobs.length; i += 25) out.push(...await Promise.all(blobs.slice(i, i + 25).map(async (b) => { try { const r = await fetch(b.url, { cache: 'no-store' }); return r.ok ? unwrap(await r.json()) : null; } catch (e) { return null; } })));
   return out.filter(Boolean);
 }
 // Approving a listing or sending a buyer reply acts on the owner's Facebook account, so it needs the owner key.
